@@ -18,9 +18,9 @@
   CONTEXTMENU="yes"
   SELECTION="yes" />
 <!--
-  HawkTriage-Wrapper — M365 / Entra ID BEC triage over a Hawk output folder.
+  HawkTriage-Wrapper - M365 / Entra ID BEC triage over a Hawk output folder.
   Phase 1 (v0.1.x): shared core + Compromise Checks (8 section-10 persistence vectors).
-  NO external engine exe — this is a pure-ingest family member; all "processing" is parsing
+  NO external engine exe - this is a pure-ingest family member; all "processing" is parsing
   the Hawk CSVs the operator already has. Ground truth = the three Python tools this consolidates
   (src/ in the dev folder); the tenant tool's flag logic is ported verbatim here.
 
@@ -62,7 +62,7 @@
   .cgrip{position:absolute;top:0;right:-4px;width:8px;height:100%;cursor:col-resize;z-index:6}
   .cgrip:hover{background:#58a6ff;filter:alpha(opacity=45);opacity:.45}
   td{max-width:420px}
-  /* incident-window / IOC flag row shading (spec §3 — exact hues #ff8a8a / #ffb870 / #ffe27a) */
+  /* incident-window / IOC flag row shading (spec §3 - exact hues #ff8a8a / #ffb870 / #ffe27a) */
   tr.r-ioc td{background:#2a1416}
   tr.r-ioc td.first{border-left:3px solid #ff8a8a}
   tr.r-susp td{background:#2a1e12}
@@ -118,7 +118,7 @@
 </head>
 <body>
 <header>
-  <h1>HawkTriage Wrapper <small>&mdash; M365 / Entra BEC triage <span id="appver"></span></small></h1>
+  <h1>HawkTriage Wrapper <small>&middot; M365 / Entra BEC triage <span id="appver"></span></small></h1>
   <span class="pill" id="srcpill">no Hawk folder loaded</span>
   <span style="float:right">
     <button class="btn" id="helpBtn" onclick="openHelp()" title="Help, about &amp; GitHub link">Help</button>
@@ -132,18 +132,18 @@
 
   <!-- SETUP PANEL -->
   <div class="card">
-    <h3>Setup &mdash; point at a Hawk output folder</h3>
+    <h3>Setup &middot; point at a Hawk output folder</h3>
     <label class="fld" title="The Hawk export root: contains a Tenant\ subfolder and (optionally) per-user folders named user@domain.com. Classic T0pCyber Hawk and the Microsoft Hawk MT fork both work.">Hawk output folder</label>
     <input class="txt wide" id="hawkPath" value="">
     <button class="btn" id="browseBtn">Browse&hellip;</button>
     <button class="btn" id="openDirBtn" title="Open the output folder in Explorer">Open output</button>
     <div style="margin-top:6px">
-      <label class="fld" title="Required before running. Names the output folder _Processed\<label>\HawkTriage next to this app. Guessed from the tenant domain of the first user@ folder, else the first UPN in EntraIDUsers.csv, else the Hawk folder name — overwrite if wrong.">Tenant / case label (required) &mdash; names _Processed\&lt;label&gt;\HawkTriage</label>
+      <label class="fld" title="Required before running. Names the output folder _Processed\<label>\HawkTriage next to this app. Guessed from the tenant domain of the first user@ folder, else the first UPN in EntraIDUsers.csv, else the Hawk folder name - overwrite if wrong.">Tenant / case label (required) - names _Processed\&lt;label&gt;\HawkTriage</label>
       <input class="txt" id="caseLabel" value="" style="width:210px" placeholder="e.g. contoso.com">
       &nbsp;<label class="fld" style="display:inline;vertical-align:middle" title="Used to decide which forwarding targets are EXTERNAL. Auto-derived from the Hawk folder; override if needed.">Tenant domain</label>
       <input class="txt" id="tenantDomain" value="" style="width:150px" placeholder="e.g. contoso.com">
       &nbsp;<label class="fld" style="display:inline;vertical-align:middle">User scope</label>
-      <select id="userScope" style="min-width:230px"><option value="">(All users &mdash; tenant only)</option></select>
+      <select id="userScope" style="min-width:230px"><option value="">(All users, tenant only)</option></select>
     </div>
     <div style="margin-top:6px">
       <label style="font-size:12px" title="When scoped to one mailbox, also drop tenant-wide rows that don't mention that user (matched on UPN, mailbox short name, directory ObjectId, primary SMTP and display name from EntraIDUsers.csv).">
@@ -174,7 +174,7 @@
       <span class="muted" id="status" style="margin-left:8px"></span>
     </div>
     <div id="presetRow" class="hide" style="margin-top:8px">
-      <label class="fld">Saved presets &mdash; pick one to load</label>
+      <label class="fld">Saved presets (pick one to load)</label>
       <select id="presetSel" style="min-width:40%"></select>
       <button class="btn" id="presetLoadSel">Load selected</button>
     </div>
@@ -224,7 +224,7 @@ Tip: set the tenant domain and incident window first, then click 'Run All Checks
       <h3>User Activity
         <span style="float:right">
           <button class="btn" id="uaEnrichBtn" title="Look up country/city/ASN for the pivot IPs via ip-api.com (~40/min, cached locally). Not licensed for commercial use.">Enrich IPs (geo)</button>
-          <button class="btn" id="uaPivotIocBtn" title="Merge every pivot IP (Indicators) into the Setup IOC list — turns discovered indicators into flags across every tab">Add pivot IPs &rarr; IOCs</button>
+          <button class="btn" id="uaPivotIocBtn" title="Merge every pivot IP (Indicators) into the Setup IOC list - turns discovered indicators into flags across every tab">Add pivot IPs &rarr; IOCs</button>
           <button class="btn" id="uaExpTabBtn" title="Export the current sub-tab to CSV">Export tab CSV</button>
           <button class="btn" id="uaCopyTabBtn" title="Copy the current sub-tab (columns + up to 500 rows) as TSV for case notes">Copy tab (TSV)</button>
           <span class="sep"></span>
@@ -239,29 +239,29 @@ Tip: set the tenant domain and incident window first, then click 'Run All Checks
         <input class="txt" id="uaQ" placeholder="filter rows in this sub-tab&hellip;" style="width:260px">
         <button class="btn" id="uaClearBtn">clear</button>
         <span class="sep"></span>
-        <button class="btn" id="uaApplyWinBtn" title="Re-filter the already-parsed events to the Window from/to above — no re-parse">Apply window</button>
-        <button class="btn" id="uaResetWinBtn" title="Show every parsed event regardless of window — no re-parse">Reset window</button>
+        <button class="btn" id="uaApplyWinBtn" title="Re-filter the already-parsed events to the Window from/to above - no re-parse">Apply window</button>
+        <button class="btn" id="uaResetWinBtn" title="Show every parsed event regardless of window - no re-parse">Reset window</button>
         <span class="muted" id="uaStatus" style="margin-left:8px">Click "Load user activity" to parse auth / mailbox / rules / admin logs across the Hawk folder.</span>
       </div>
       <div class="tabbar" id="uaTabs"></div>
       <div id="uaTravelBar" class="hide" style="margin:2px 0 8px">
-        <button class="btn primary" id="uaTravelBtn" title="Fetch lat/lon for any un-enriched IPs (ip-api.com, ~1 per 1.6 s), then evaluate per-user consecutive IP pairs for impossible travel. Operator-initiated only — never runs in /auto.">Compute travel</button>
-        <label style="font-size:12px" title="M365 audit logs record Microsoft backend/proxy IPs as actors — they generate constant wild pairs, so they are suppressed unless checked."><input type="checkbox" id="travMsft"> include Microsoft infra</label>
-        &nbsp;<label style="font-size:12px" title="Cloud SWG / corporate VPN multi-exit (e.g. Zscaler) is the #1 enterprise FP: same user, same provider, different exit cities all day. Suppressed unless checked — the replay/AiTM detector owns intra-provider hops."><input type="checkbox" id="travAsn"> include same-ASN pairs</label>
-        <span class="muted" style="font-size:11px;margin-left:8px">ip-api.com free tier &mdash; not licensed for commercial use; lookups are operator-initiated only</span>
-        <div class="muted" id="travAcct" style="font-size:11px;margin-top:4px">Not computed yet &mdash; click "Compute travel".</div>
+        <button class="btn primary" id="uaTravelBtn" title="Fetch lat/lon for any un-enriched IPs (ip-api.com, ~1 per 1.6 s), then evaluate per-user consecutive IP pairs for impossible travel. Operator-initiated only - never runs in /auto.">Compute travel</button>
+        <label style="font-size:12px" title="M365 audit logs record Microsoft backend/proxy IPs as actors - they generate constant wild pairs, so they are suppressed unless checked."><input type="checkbox" id="travMsft"> include Microsoft infra</label>
+        &nbsp;<label style="font-size:12px" title="Cloud SWG / corporate VPN multi-exit (e.g. Zscaler) is the #1 enterprise FP: same user, same provider, different exit cities all day. Suppressed unless checked - the replay/AiTM detector owns intra-provider hops."><input type="checkbox" id="travAsn"> include same-ASN pairs</label>
+        <span class="muted" style="font-size:11px;margin-left:8px">ip-api.com free tier (not licensed for commercial use); lookups are operator-initiated only</span>
+        <div class="muted" id="travAcct" style="font-size:11px;margin-top:4px">Not computed yet. Click "Compute travel".</div>
       </div>
       <div id="uaOverview" class="dl hide" style="max-height:52vh;white-space:pre-wrap"></div>
       <div class="scroll hide" id="uaScroll"><table id="uatbl"></table></div>
       <div id="uaWatch" class="hide">
-        <label class="fld">IOCs (shared with the Compromise Checks — edit here or in Setup; tag rows RED across every sub-tab)</label>
+        <label class="fld">IOCs (shared with the Compromise Checks - edit here or in Setup; tag rows RED across every sub-tab)</label>
         <textarea id="uaIocBox" rows="4" style="width:70%"></textarea>
         <button class="btn" id="uaIocSave">Apply IOCs</button>
-        <label class="fld" style="margin-top:8px">Allowed IPs (known-good — corporate VPN, MS service, MSP egress; tag rows GREEN and suppress IOC/replay). Persisted to <span class="mono">%USERPROFILE%\.hawk_triage_allowed_ips.txt</span></label>
+        <label class="fld" style="margin-top:8px">Allowed IPs (known-good - corporate VPN, MS service, MSP egress; tag rows GREEN and suppress IOC/replay). Persisted to <span class="mono">%USERPROFILE%\.hawk_triage_allowed_ips.txt</span></label>
         <textarea id="uaAllowBox" rows="4" style="width:70%"></textarea>
         <button class="btn" id="uaAllowSave">Save Allowed IPs</button>
       </div>
-      <div class="muted" id="uaFoot" style="font-size:11px;margin-top:6px">Row shading: <span class="fl fl-allow">allowed IP</span> &middot; <span class="fl fl-replay">replay</span> (AitM — same OWA session across &gt;1 IP/OS/browser) &middot; <span class="fl fl-ioc">IOC</span> &middot; <span class="fl fl-spray">spray</span> (failed&rarr;success landing IP) &middot; <span class="fl fl-script">scripted</span> (BAV2ROPC, python, axios, POP/IMAP&hellip;) &middot; <span class="fl fl-travel">TRAVEL</span> (impossible-travel pair, Travel sub-tab) &middot; <span class="fl fl-susp">sensitive</span> op &middot; <span class="fl fl-cross">cross-user</span> (Indicators). Max 2000 rows shown.</div>
+      <div class="muted" id="uaFoot" style="font-size:11px;margin-top:6px">Row shading: <span class="fl fl-allow">allowed IP</span> &middot; <span class="fl fl-replay">replay</span> (AitM - same OWA session across &gt;1 IP/OS/browser) &middot; <span class="fl fl-ioc">IOC</span> &middot; <span class="fl fl-spray">spray</span> (failed&rarr;success landing IP) &middot; <span class="fl fl-script">scripted</span> (BAV2ROPC, python, axios, POP/IMAP&hellip;) &middot; <span class="fl fl-travel">TRAVEL</span> (impossible-travel pair, Travel sub-tab) &middot; <span class="fl fl-susp">sensitive</span> op &middot; <span class="fl fl-cross">cross-user</span> (Indicators). Max 2000 rows shown.</div>
     </div>
 
     <!-- IOC SWEEP pane (Phase 3) -->
@@ -272,7 +272,7 @@ Tip: set the tenant domain and incident window first, then click 'Run All Checks
           <button class="btn" id="swExpFlaggedBtn" title="Write ALL rows with matches tagged in IOC_Hit to a mirrored _threat_filtered tree + all_hits.csv">Export flagged</button>
         </span>
       </h3>
-      <div class="muted" style="font-size:12px;margin-bottom:6px">Generic recursive IOC substring sweep over CSV / JSON / TXT — the backstop for anything the structured checks don't cover. Uses the IOC list from Setup (case-insensitive substring across every cell). Excel scanning is intentionally omitted (Hawk output is CSV/JSON).</div>
+      <div class="muted" style="font-size:12px;margin-bottom:6px">Generic recursive IOC substring sweep over CSV / JSON / TXT - the backstop for anything the structured checks don't cover. Uses the IOC list from Setup (case-insensitive substring across every cell). Excel scanning is intentionally omitted (Hawk output is CSV/JSON).</div>
       <label class="fld">Scan folder (defaults to the Hawk folder)</label>
       <input class="txt wide" id="swPath" value="">
       <button class="btn" id="swBrowse">Browse&hellip;</button>
@@ -299,7 +299,7 @@ Tip: set the tenant domain and incident window first, then click 'Run All Checks
 <script language="JScript">
 "use strict";
 
-var APP_VERSION = "0.5.0";
+var APP_VERSION = "0.5.1";
 var APP_NAME = "HawkTriage";
 var QUERY = "";
 var MAXROWS = 2000;
@@ -328,10 +328,10 @@ function showEl(id,vis){ var e=$(id); if(!e) return; var c=e.className.replace(/
   e.className = vis ? c : (c+" hide"); }
 function inArray(arr,v){ for(var i=0;i<arr.length;i++){ if(arr[i]===v) return true; } return false; }
 
-/* ---------- file IO via ActiveX (UTF-8 safe, with network-zone fallback) — VERBATIM family subsystem ---------- */
+/* ---------- file IO via ActiveX (UTF-8 safe, with network-zone fallback) - VERBATIM family subsystem ---------- */
 var FILE_IO="adodb";
 function zoneNote(){
-  appendLog("NOTE: this app is running from a network location, so Windows zone policy blocks the UTF-8 file reader (ADODB.Stream). Falling back to ANSI file IO — everything works, but non-ASCII characters (accented usernames in paths) may display incorrectly. For full fidelity copy this folder to a LOCAL path (e.g. C:\\Tools\\HawkTriage) and run it from there.");
+  appendLog("NOTE: this app is running from a network location, so Windows zone policy blocks the UTF-8 file reader (ADODB.Stream). Falling back to ANSI file IO - everything works, but non-ASCII characters (accented usernames in paths) may display incorrectly. For full fidelity copy this folder to a LOCAL path (e.g. C:\\Tools\\HawkTriage) and run it from there.");
 }
 function readUtf8(path){
   if(FILE_IO==="adodb"){
@@ -364,7 +364,7 @@ function writeUtf8(path,text){
   var fso=new ActiveXObject("Scripting.FileSystemObject");
   var f=fso.CreateTextFile(path,true,false); f.Write(text); f.Close();
 }
-/* UTF-8 WITHOUT a BOM — for JSON exports (STIX / JSONL) that strict consumers (jq, Python
+/* UTF-8 WITHOUT a BOM - for JSON exports (STIX / JSONL) that strict consumers (jq, Python
    json.load, TAXII) reject when a BOM is present. CSVs keep the BOM (Excel prefers it). */
 function writeUtf8NoBom(path,text){
   try{
@@ -459,7 +459,7 @@ function labelGuessFrom(hawkRoot){
 }
 function requireLabel(){
   var h=sanitHost($("caseLabel").value);
-  if(!h){ setStatus("Tenant / case label is required — it names the output folder _Processed\\<label>\\"+APP_NAME+". Type it, then run again.","err");
+  if(!h){ setStatus("Tenant / case label is required - it names the output folder _Processed\\<label>\\"+APP_NAME+". Type it, then run again.","err");
     try{ $("caseLabel").focus(); }catch(e){} return ""; }
   if(!trimStr($("outDir").value)) syncOutDir();
   return h;
@@ -534,11 +534,11 @@ function buildRunSummary(){
 }
 
 /* =========================================================================================
-   RFC-4180 CSV PARSER (spec §2.2 — the critical piece). Single-pass state machine: handles
+   RFC-4180 CSV PARSER (spec §2.2 - the critical piece). Single-pass state machine: handles
    quoted fields with embedded commas, CRLF/LF inside quotes, and "" escapes. UTF-8 BOM stripped
    by readUtf8. Ground-truthed against _sample_hawk\...\Entra_Sign_In_Log.csv (JSON-in-cell).
    Phase-1 tenant CSVs are small; a size guard (§6) warns before parsing very large trees.
-   Chunk-across-ticks parsing is deferred to Phase 2 (when large UAL exports appear) — noted in
+   Chunk-across-ticks parsing is deferred to Phase 2 (when large UAL exports appear) - noted in
    BUILD-NOTES; this scanner is O(n) simple ops and parses multi-MB inputs sub-second.
    ========================================================================================= */
 function parseCsvText(text){
@@ -782,11 +782,11 @@ var CHECKS = [
           CF("ForwardingReport_{user}.csv","user"),CF("_Investigate_Users_WithForwarding_{user}.csv","user")],
    flag:flag_forwarding},
   {key:"permissions", title:"Mailbox Permissions", label:"Mailbox permission additions",
-   purpose:"Detect Add-MailboxPermission / Add-RecipientPermission events granting FullAccess, SendAs, or Send-on-Behalf — a common attacker persistence mechanism after mailbox compromise.",
+   purpose:"Detect Add-MailboxPermission / Add-RecipientPermission events granting FullAccess, SendAs, or Send-on-Behalf - a common attacker persistence mechanism after mailbox compromise.",
    files:[CF("Tenant/Mailbox_Permission_Change.csv"),CF("Tenant/Simple_Mailbox_Permission_Change.csv"),CF("Tenant/_Investigate_Mailbox_Permission_Change.csv")],
    flag:flag_permissions},
   {key:"consent", title:"OAuth Consent Grants", label:"OAuth consent grants by attacker",
-   purpose:"Surface third-party application consents. Two sources merge: the Consent_Grants.csv snapshot (risk-categorised grants flagged for review) and 'Consent to application' rows from EntraIDAuditLogs.csv (with ActivityDateTime — the date window applies).",
+   purpose:"Surface third-party application consents. Two sources merge: the Consent_Grants.csv snapshot (risk-categorised grants flagged for review) and 'Consent to application' rows from EntraIDAuditLogs.csv (with ActivityDateTime - the date window applies).",
    files:[CF("Tenant/Consent_Grants.csv"),CF("Tenant/_Investigate_Consent_Grants.csv"),
           CF("Tenant/EntraIDAuditLogs.csv","tenant","Per-event consent-grant audit entries (with date)",keepConsent)],
    flag:flag_consent},
@@ -985,7 +985,7 @@ function runAllChecks(doExport){
   var summ=buildRunSummary(); if(summ && uaTop.length) summ.topIocs=uaTop;
   patchRunInfoSummary(summ);
 
-  setStatus("Done: "+summ.entries+" rows reviewed, "+summ.flagged+" flagged across "+CHECKS.length+" checks."+(doExport?" Exports + indicators written.":"")+(noWindow?" — NOTE: no incident window set; window heuristics flag broadly":""),"ok");
+  setStatus("Done: "+summ.entries+" rows reviewed, "+summ.flagged+" flagged across "+CHECKS.length+" checks."+(doExport?" Exports + indicators written.":"")+(noWindow?" - NOTE: no incident window set; window heuristics flag broadly":""),"ok");
 }
 
 /* ---------- tab bar ---------- */
@@ -1082,7 +1082,7 @@ function renderCheck(key){
   var check=null; for(var ci=0;ci<CHECKS.length;ci++){ if(CHECKS[ci].key===key){ check=CHECKS[ci]; break; } }
   $("checkTitle").innerHTML=esc(check.title);
   $("checkPurpose").innerHTML=esc(check.purpose);
-  $("checkStatus").innerHTML=esc("Source files: "+(st.sourcePaths.length?st.sourcePaths.join(", "):"(none found)")+"  —  "+st.status);
+  $("checkStatus").innerHTML=esc("Source files: "+(st.sourcePaths.length?st.sourcePaths.join(", "):"(none found)")+"  -  "+st.status);
   var items=checkFiltered(st);
   if(st.sortKey>=0){ var k=st.sortKey, dir=st.sortDir;
     items=items.slice(0);
@@ -1167,7 +1167,7 @@ function exportFlaggedCsvs(silent){
     var path=dir+"\\flagged_"+check.key+"_"+stamp+".csv";
     try{ writeUtf8(path, lines.join("\r\n")); written.push(baseName(path)); }catch(e){ appendLog("export failed "+path+": "+e.message); }
   }
-  if(!silent){ if(written.length) setStatus(written.length+" flagged CSV(s) written to "+dir,"ok"); else setStatus("No rows were flagged across any check — nothing exported.","muted"); }
+  if(!silent){ if(written.length) setStatus(written.length+" flagged CSV(s) written to "+dir,"ok"); else setStatus("No rows were flagged across any check - nothing exported.","muted"); }
   return written;
 }
 function mdc(v){ return String(v==null?"":v).replace(/\|/g,"\\|").replace(/[\r\n]+/g," "); }
@@ -1220,7 +1220,7 @@ function exportMarkdown(silent, uaData){
     else for(si=0; si<picks.length; si++){ var ss=picks[si];
       L.push("| "+mdc(ss.owa_session)+" | "+(ss.aitm?"AITM":(ss.replay?"replay":""))+" | "+mdc(ss.first)+" | "+mdc(ss.last)+" | "+ss.events+" | "+mdc(ss.ips)+" | "+mdc(ss.oss)+" | "+mdc(ss.browsers)+" |"); }
     L.push("");
-    /* B7: impossible-travel table — only when the operator has computed it (never from /auto,
+    /* B7: impossible-travel table - only when the operator has computed it (never from /auto,
        which must not touch ip-api). */
     if(TRAVEL && TRAVEL.computed){
       L.push("## Impossible travel");
@@ -1259,9 +1259,9 @@ function exportMarkdown(silent, uaData){
     if(!ipRows.length) L.push("| _(none)_ |  |  |  |  |  |  |");
     else for(var ip2=0; ip2<ipRows.length; ip2++) L.push(ipRows[ip2]);
     L.push("");
-    L.push("_Session/indicator rows are triage candidates — confirm each out-of-band before reporting._");
+    L.push("_Session/indicator rows are triage candidates - confirm each out-of-band before reporting._");
   } else {
-    L.push("_User-activity analysis not loaded for this export — load the User Activity tab and re-export to include session/indicator tables._");
+    L.push("_User-activity analysis not loaded for this export - load the User Activity tab and re-export to include session/indicator tables._");
   }
   L.push("");
 
@@ -1311,7 +1311,7 @@ function setupColResize(){
   for(var i=0;i<ths.length;i++){
     var g=document.createElement("div");
     g.className="cgrip"; g.setAttribute("data-ci",String(i));
-    g.title="Drag to resize column — double-click to reset all widths";
+    g.title="Drag to resize column - double-click to reset all widths";
     g.onmousedown=gripDown; g.ondblclick=gripReset;
     ths[i].appendChild(g);
   }
@@ -1383,7 +1383,7 @@ function listPresets(){
 }
 function openPresetPicker(){
   var list=listPresets();
-  if(!list.length){ setStatus("No saved presets yet — use 'Save Preset…' first.","muted"); return; }
+  if(!list.length){ setStatus("No saved presets yet - use 'Save Preset…' first.","muted"); return; }
   var sel=$("presetSel"); sel.innerHTML="";
   for(var i=0;i<list.length;i++){ var o=document.createElement("option"); o.value=list[i].path; o.text=list[i].name; sel.add(o); }
   showEl("presetRow",true);
@@ -1418,7 +1418,7 @@ function browseHawk(){
     var fld=sha.BrowseForFolder(0,"Select the Hawk output folder (contains a Tenant\\ subfolder).",0x51);
     if(fld){ var p=""; try{ p=fld.Self.Path+""; }catch(e2){}
       if(/^[a-z]:\\|^\\\\/i.test(p)){ $("hawkPath").value=p; onHawkFolder(p); }
-      else if(p) setStatus("That selection has no filesystem path — pick a real folder.","err"); }
+      else if(p) setStatus("That selection has no filesystem path - pick a real folder.","err"); }
   }catch(e){ setStatus("Folder picker unavailable: "+e.message,"err"); }
 }
 function onHawkFolder(p){
@@ -1426,13 +1426,13 @@ function onHawkFolder(p){
   // populate user scope
   var users=findHawkUsers(p);
   var sel=$("userScope"); sel.innerHTML="";
-  var o0=document.createElement("option"); o0.value=""; o0.text="(All users — tenant only)"; sel.add(o0);
+  var o0=document.createElement("option"); o0.value=""; o0.text="(All users, tenant only)"; sel.add(o0);
   for(var i=0;i<users.length;i++){ var o=document.createElement("option"); o.value=users[i]; o.text=users[i]; sel.add(o); }
-  setStatus("Hawk folder set: "+baseName(p)+(users.length?(" — "+users.length+" user folder(s) found"):"")+". Set the window/IOCs, then Run All Checks.","ok");
+  setStatus("Hawk folder set: "+baseName(p)+(users.length?(" - "+users.length+" user folder(s) found"):"")+". Set the window/IOCs, then Run All Checks.","ok");
 }
 
 /* =========================================================================================
-   PHASE 2 — USER ACTIVITY (ported from src/Hawk_Triage_User_Activity_Tool.py v1.4.0)
+   PHASE 2 - USER ACTIVITY (ported from src/Hawk_Triage_User_Activity_Tool.py v1.4.0)
    Per-user auth/mailbox/rules/admin, merged timeline, AitM session-replay detection, IOC pivot
    (cross-user), attachments, watchlists (allowed IPs), geo enrichment, CSV/JSONL/STIX export.
    ========================================================================================= */
@@ -1711,7 +1711,7 @@ function uaSessions(events){
     var ipa=keysOf(ips),osa=keysOf(oss),bra=keysOf(brs),usa=keysOf(users),opa=keysOf(ops);
     var replay=(ipa.length>1||osa.length>1||bra.length>1);
     // AiTM signature (high-confidence): the same OWA session token used from >1 OS AND >1 browser
-    // — that's the real "mismatched tunnel/browser/OS" tell, far more specific than multi-IP alone.
+    // - that's the real "mismatched tunnel/browser/OS" tell, far more specific than multi-IP alone.
     var aitm=(osa.length>1 && bra.length>1);
     out.push({owa_session:sid,first:(minMs!=null?msToStr(minMs):""),last:(maxMs!=null?msToStr(maxMs):""),events:evs.length,ip_n:ipa.length,os_n:osa.length,br_n:bra.length,user_n:usa.length,
       ips:ipa.slice(0,6).join(", ")+(ipa.length>6?(" (+"+(ipa.length-6)+")"):""),oss:osa.join(", "),browsers:bra.join(", "),
@@ -1767,7 +1767,7 @@ function uaMakeTagger(iocs, allowed, replays){
     return "";
   };
 }
-/* A4: scripted-client / legacy-auth classifier — any tooling substring in user_agent OR
+/* A4: scripted-client / legacy-auth classifier - any tooling substring in user_agent OR
    client_app, or a legacy-auth surface in client_app (Other clients / POP3 / IMAP4 / SMTP AUTH). */
 function uaIsScripted(e){
   var ua=lc(e.user_agent||""), app=lc(e.client_app||"");
@@ -1810,7 +1810,7 @@ function geoIsPrivate(ip){
   return (a===10||(a===172&&b>=16&&b<=31)||(a===192&&b===168)||a===127||a===0||(a===169&&b===254));
 }
 /* B7 schema change: lat/lon requested + stored (numeric). Cache entries WITHOUT numeric lat/lon
-   stay valid for display but are "not usable for travel" — pass force=true to re-fetch them
+   stay valid for display but are "not usable for travel" - pass force=true to re-fetch them
    (only the travel compute path does). Private IPs never get coordinates. */
 function geoHasLatLon(g){ return !!(g && typeof g.lat==="number" && typeof g.lon==="number"); }
 function geoLookup(ip, force){
@@ -1831,21 +1831,21 @@ function geoLookup(ip, force){
   UA_GEO[ip]=res; return res;
 }
 /* B9b: throttle-queue. Every un-cached public IP is looked up ONE per 1600 ms (~37/min, safely
-   under ip-api's 45/min free cap) via a setTimeout chain — no total-IP cap, the queue just takes
+   under ip-api's 45/min free cap) via a setTimeout chain - no total-IP cap, the queue just takes
    longer. Private IPs are resolved instantly up-front (no network). A second click while a run is
    in flight is a no-op. Cache is flushed every 10 lookups and at the end; Indicators re-renders. */
 function uaEnrich(){
   if(!UA_LOADED){ setStatus("Load user activity first","err"); return; }
-  if(UA_GEO_RUNNING){ setStatus("Geo lookup already running — let it finish.","muted"); return; }
+  if(UA_GEO_RUNNING){ setStatus("Geo lookup already running - let it finish.","muted"); return; }
   var ips={}; for(var i=0;i<UA.events.length;i++){ var ip=UA.events[i].ip; if(ip) ips[ip]=1; }
   var list=keysOf(ips), queue=[], priv=0;
   for(var j=0;j<list.length;j++){ var v=list[j]; if(UA_GEO[v]) continue;
     if(geoIsPrivate(v)){ geoLookup(v); priv++; } else queue.push(v); }
   if(!queue.length){ geoSaveCache(); setStatus("Geo cache already covers every public IP ("+priv+" private resolved).","ok"); if(UA_TAB==="indicators") uaRenderActive(); return; }
   uaEnrichStart(queue, false, null,
-    "Geo-enriching "+queue.length+" public IP(s) at ~1 per 1.6 s (this may take a while — leave the tab open)…");
+    "Geo-enriching "+queue.length+" public IP(s) at ~1 per 1.6 s (this may take a while - leave the tab open)…");
 }
-/* shared queue starter — force re-fetches lat/lon-less cache entries (travel path only);
+/* shared queue starter - force re-fetches lat/lon-less cache entries (travel path only);
    onDone fires after the queue drains (used by Compute travel to recompute). */
 function uaEnrichStart(queue, force, onDone, label){
   UA_GEO_RUNNING=true;
@@ -1869,10 +1869,10 @@ function uaEnrichStep(st){
 }
 
 /* =========================================================================================
-   B7 — IMPOSSIBLE TRAVEL (SPEC-B7). Per user, consecutive distinct-IP pairs whose geographic
-   separation could not be covered in the elapsed time. Complements — does not replace — the
+   B7 - IMPOSSIBLE TRAVEL (SPEC-B7). Per user, consecutive distinct-IP pairs whose geographic
+   separation could not be covered in the elapsed time. Complements - does not replace - the
    session-replay detector: replay catches one cookie on many devices; travel catches one
-   ACCOUNT in two places. View + appendix only (no event-tagger tier — the pair is the finding).
+   ACCOUNT in two places. View + appendix only (no event-tagger tier - the pair is the finding).
    ========================================================================================= */
 var TRAVEL_MIN_KM=500, TRAVEL_MAX_KMH=900, TRAVEL_MAX_GAP_H=48, TRAVEL_INSTANT_MIN=5;
 var TRAVEL=null;   // {flagged[],evaluated,supAllowed,supMsft,supAsn,skippedNoGeo,computed}
@@ -1919,7 +1919,7 @@ function uaComputeTravel(events){
         else if(km/dtH>TRAVEL_MAX_KMH) flag=true;
       }
       if(!flag) continue;
-      // suppression chain — would-flag pairs only, every suppression COUNTED (never silent)
+      // suppression chain - would-flag pairs only, every suppression COUNTED (never silent)
       if(UA_ALLOWED[lc(A.ip)]||UA_ALLOWED[lc(B.ip)]){ res.supAllowed++; continue; }
       if(!inclMsft && (travIsMsft(gA)||travIsMsft(gB))){ res.supMsft++; continue; }
       var aA=travAsn(gA), aB=travAsn(gB);
@@ -1928,7 +1928,7 @@ function uaComputeTravel(events){
       var mobile=travIsMobile(gA)||travIsMobile(gB);
       res.flagged.push({user:u, fromTs:A.ts, fromIp:A.ip, fromGeo:travGeoCell(gA),
         toTs:B.ts, toIp:B.ip, toGeo:travGeoCell(gB), dt:dt, km:Math.round(km), kmh:Math.round(kmh),
-        mobile:mobile, notes:(mobile?"(mobile carrier — CGNAT geo unreliable)":"")});
+        mobile:mobile, notes:(mobile?"(mobile carrier - CGNAT geo unreliable)":"")});
     } }
   // km/h desc; mobile-annotated below clean pairs at equal speed
   res.flagged.sort(function(a,b){ if(b.kmh!==a.kmh) return b.kmh-a.kmh; return (a.mobile?1:0)-(b.mobile?1:0); });
@@ -1936,10 +1936,10 @@ function uaComputeTravel(events){
 }
 function travUpdateAcct(){
   var el=$("travAcct"); if(!el) return;
-  if(!TRAVEL){ el.innerHTML='Not computed yet &mdash; click "Compute travel".'; return; }
+  if(!TRAVEL){ el.innerHTML='Not computed yet. Click "Compute travel".'; return; }
   el.innerHTML=esc(TRAVEL.flagged.length+" flagged · "+TRAVEL.evaluated+" pairs evaluated · "
     +TRAVEL.supAllowed+" allowed-IP / "+TRAVEL.supMsft+" Microsoft / "+TRAVEL.supAsn+" same-ASN suppressed · "
-    +TRAVEL.skippedNoGeo+" skipped (no geo — Compute travel fetches missing coordinates)");
+    +TRAVEL.skippedNoGeo+" skipped (no geo - Compute travel fetches missing coordinates)");
 }
 function uaTravelComputeNow(){
   TRAVEL=uaComputeTravel(UA.events);
@@ -1948,13 +1948,13 @@ function uaTravelComputeNow(){
 }
 function uaTravelCompute(){
   if(!UA_LOADED){ setStatus("Load user activity first","err"); return; }
-  if(UA_GEO_RUNNING){ setStatus("Geo queue is already running — wait for it, then click Compute travel again.","muted"); return; }
+  if(UA_GEO_RUNNING){ setStatus("Geo queue is already running - wait for it, then click Compute travel again.","muted"); return; }
   var need={}, i;
   for(i=0;i<UA.events.length;i++){ var e=UA.events[i]; if(!e.user||!e.ip||e.ts==null) continue;
     if(geoIsPrivate(e.ip)) continue; if(!geoHasLatLon(UA_GEO[e.ip])) need[e.ip]=1; }
   var list=keysOf(need);
   if(list.length){ uaEnrichStart(list, true, uaTravelComputeNow,
-      "Travel: fetching lat/lon for "+list.length+" IP(s) at ~1 per 1.6 s — travel computes when the queue drains…"); return; }
+      "Travel: fetching lat/lon for "+list.length+" IP(s) at ~1 per 1.6 s - travel computes when the queue drains…"); return; }
   uaTravelComputeNow();
 }
 function travToggle(){
@@ -2009,13 +2009,13 @@ function uaExportTab(){
   var path=dir+"\\ua_"+UA_TAB+"_"+nowStamp()+".csv";
   try{ writeUtf8(path, lines.join("\r\n")); setStatus("Exported "+rows.length+" rows -> "+path,"ok"); }catch(e){ setStatus("Export failed: "+e.message,"err"); }
 }
-/* A5: merge every Indicators IP pivot into the Setup IOC list (case-insensitive dedup — same
+/* A5: merge every Indicators IP pivot into the Setup IOC list (case-insensitive dedup - same
    merge pattern as loadToolkitIoc), then re-tag so they flag across every sub-tab. */
 function uaAddPivotIocs(){
   if(!UA_LOADED){ setStatus("Load user activity first","err"); return; }
   var iocs=uaExtractIocs(UA.events), ips=[];
   for(var i=0;i<iocs.length;i++){ if(iocs[i].type!=="IP" || !iocs[i].value) continue;
-    // some sources log comma-joined proxy chains in one IP field ("a, b,c:port") — split them the
+    // some sources log comma-joined proxy chains in one IP field ("a, b,c:port") - split them the
     // same way gatherCtx splits the IOC box, else the compound line re-appends on every click
     var toks=String(iocs[i].value).split(/[,;]+/);
     for(var tk=0;tk<toks.length;tk++){ var tv=trimStr(toks[tk]); if(tv) ips.push(tv); } }
@@ -2029,7 +2029,7 @@ function uaAddPivotIocs(){
   uaRebuildTagger(); uaRenderActive();
   setStatus("Added "+fresh.length+" pivot IP(s) to the IOC list ("+ips.length+" pivot IP(s) total).","ok");
 }
-/* A5: copy the current sub-tab (columns + up to 500 rows) as TSV — mirrors copyFlagged. */
+/* A5: copy the current sub-tab (columns + up to 500 rows) as TSV - mirrors copyFlagged. */
 function uaCopyTab(){
   if(!UA_LOADED || UA_TAB==="overview" || UA_TAB==="watch"){ setStatus("Open a data sub-tab first","err"); return; }
   var cols=UA_CURCOLS||[], rows=UA_VIEWROWS||[];
@@ -2149,7 +2149,7 @@ function uaRenderOverview(){
   s+="\nSession-replay candidates: "+aitmN+" AiTM (OS+browser mismatch) + "+replayN+" weaker (multi-IP only), of "+sess.length+" OWA session(s)\n";
   var sprayIps=keysOf(UA_SPRAY);
   if(sprayIps.length){ var sp=[]; for(var spi=0;spi<UA_SPRAY_PAIRS.length && sp.length<10;spi++) sp.push(UA_SPRAY_PAIRS[spi].ip+" ("+UA_SPRAY_PAIRS[spi].user+")");
-    s+="Failed->success IPs: "+sprayIps.length+" — "+sp.join(", ")+(UA_SPRAY_PAIRS.length>10?" …":"")+"\n"; }
+    s+="Failed->success IPs: "+sprayIps.length+" - "+sp.join(", ")+(UA_SPRAY_PAIRS.length>10?" …":"")+"\n"; }
   if(TRAVEL && TRAVEL.flagged.length){ var tv=[];
     for(var tvi=0;tvi<TRAVEL.flagged.length && tvi<3;tvi++){ var tr=TRAVEL.flagged[tvi]; tv.push(tr.user+" "+tr.fromIp+"->"+tr.toIp+" "+tr.kmh+" km/h"); }
     s+="Impossible-travel pairs: "+TRAVEL.flagged.length+" (top: "+tv.join(", ")+")\n"; }
@@ -2205,11 +2205,11 @@ function uaRenderActive(){
   else g={cols:[],items:[]};
   uaRenderGrid(g.cols, g.items);
 }
-/* Chunked (per-file) load — parses one file per tick via setTimeout so the window keeps
+/* Chunked (per-file) load - parses one file per tick via setTimeout so the window keeps
    repainting and shows progress instead of one long freeze on a big export (spec §6). The
    headless /auto path still uses the synchronous uaParseDataset (no UI to block). */
 var UA_LOADING=false;
-/* A2: re-apply / reset the incident window against the already-parsed UA.allEvents — no re-parse.
+/* A2: re-apply / reset the incident window against the already-parsed UA.allEvents - no re-parse.
    Same parseTs + end-of-day-extension logic as uaLoadStep. */
 function uaWinFromTo(){
   var from=parseTs($("winFrom").value), to=parseTs($("winTo").value);
@@ -2222,7 +2222,7 @@ function uaApplyWindow(){
   var ft=uaWinFromTo(); UA.events=uaFilterRange(UA.allEvents, ft.from, ft.to);
   var noWin=(ft.from==null && ft.to==null);
   uaWindowRefresh("Window applied: "+UA.events.length+" of "+UA.allEvents.length+" event(s) in range"
-    +(noWin?" — NOTE: no incident window set; window heuristics flag broadly":"")
+    +(noWin?" - NOTE: no incident window set; window heuristics flag broadly":"")
     +". Users: "+(UA.users.length?UA.users.join(", "):"(none)"));
 }
 function uaResetWindow(){
@@ -2264,7 +2264,7 @@ function uaLoadStep(st){
   var events=uaFilterRange(st.events, from, to);
   UA={root:st.hawkRoot, files:st.files, users:st.users, errors:st.errors, events:events, allEvents:st.events};
   UA_LOADED=true; UA_LOADING=false; try{ $("uaLoadBtn").disabled=false; }catch(e){}
-  TRAVEL=null; travUpdateAcct();   // travel results are per-event-set — recompute after a (re)load
+  TRAVEL=null; travUpdateAcct();   // travel results are per-event-set - recompute after a (re)load
   uaRebuildTagger();
   var noWin=(from==null && to==null);
   UA_LOADMSG="Loaded "+st.files.length+" file(s), "+st.events.length+" event(s) ("+events.length+" in window)."
@@ -2275,7 +2275,7 @@ function uaLoadStep(st){
 }
 
 /* =========================================================================================
-   PHASE 3 — IOC SWEEP (ported from src/Hawk_Triage_IOC_Search_Tool.py, minus pandas + minus XLSX)
+   PHASE 3 - IOC SWEEP (ported from src/Hawk_Triage_IOC_Search_Tool.py, minus pandas + minus XLSX)
    Generic recursive substring sweep over CSV / JSON(JSONL/NDJSON) / TXT(log). Reuses the shared
    RFC-4180 parser and the Setup IOC list. Filtered/Flagged export to a mirrored _threat_filtered
    tree + consolidated all_hits.csv. The backstop for anything the structured checks miss.
@@ -2358,7 +2358,7 @@ function swScan(){
   // size guard (spec §6)
   var totBytes=0; try{ var fso=new ActiveXObject("Scripting.FileSystemObject"); for(var b=0;b<files.length;b++){ try{ totBytes+=fso.GetFile(files[b].path).Size; }catch(eb){} } }catch(e0){}
   if(totBytes>200*1024*1024 && !confirm("The selected files total ~"+Math.round(totBytes/1024/1024)+" MB.\n\nScanning may take a while and hold everything in memory. Proceed?")) return;
-  // B9a: chunked — one file per setTimeout tick so the window repaints and shows progress.
+  // B9a: chunked - one file per setTimeout tick so the window repaints and shows progress.
   $("swStatus").innerHTML="Scanning "+files.length+" file(s)…";
   SW_ALL=[]; SW_RESULTS=[];
   SW_SCANNING=true; try{ $("swScanBtn").disabled=true; }catch(eb2){}
@@ -2433,8 +2433,8 @@ function renderSW(){
 }
 /* ---------- export (filtered / flagged) ---------- */
 function swExport(mode){
-  if(SW_SCANNING){ setStatus("Scan still running — wait for it to finish before exporting.","err"); return; }
-  if(!SW_RESULTS.length){ setStatus("Nothing to export — run a scan first","err"); return; }
+  if(SW_SCANNING){ setStatus("Scan still running - wait for it to finish before exporting.","err"); return; }
+  if(!SW_RESULTS.length){ setStatus("Nothing to export - run a scan first","err"); return; }
   var dir=trimStr($("outDir").value); if(!dir){ setStatus("Set an output directory","err"); return; }
   var outRoot=dir+"\\ioc_sweep_"+nowStamp(); ensureDir(outRoot);
   var summary=[], written=0;
@@ -2467,7 +2467,7 @@ function swExport(mode){
 }
 
 /* ======================= CLI / self-update / help / init ================= */
-/* HTA:APPLICATION.commandLine is UNDEFINED in IE=edge — recover it from WMI (family). */
+/* HTA:APPLICATION.commandLine is UNDEFINED in IE=edge - recover it from WMI (family). */
 function getCommandLine(){
   try{ var cl=hawkHta.commandLine+""; if(cl && cl!=="undefined") return cl; }catch(e){}
   try{
@@ -2499,7 +2499,7 @@ function applyCaseWindow(from,to){
 }
 function parseCli(){ var toks=tokenizeCmdTail(), cli={input:"",outDir:"",auto:false,from:"",to:"",user:""};
   for(var i=0;i<toks.length;i++){ var t=toks[i];
-    if(/^\{[0-9A-Fa-f\-]{36}\}/.test(t)) continue;   // shell file-association launches append {GUID}{GUID} — not an input
+    if(/^\{[0-9A-Fa-f\-]{36}\}/.test(t)) continue;   // shell file-association launches append {GUID}{GUID} - not an input
     if(/^[\/\-]{1,2}auto$/i.test(t)){ cli.auto=true; continue; }
     var fm=t.match(/^[\/\-]{1,2}from[:=](\d{4}-\d{2}-\d{2})$/i); if(fm){ cli.from=fm[1]; continue; }
     var tm=t.match(/^[\/\-]{1,2}to[:=](\d{4}-\d{2}-\d{2})$/i); if(tm){ cli.to=tm[1]; continue; }
@@ -2514,8 +2514,8 @@ function applyCli(cli){ if(!cli.input) return false;
   $("hawkPath").value=cli.input; onHawkFolder(cli.input);
   if(cli.outDir){ $("outDir").value=cli.outDir; OUT_TOUCHED=true; }
   if(cli.user){ try{ $("userScope").value=lc(cli.user); }catch(eu){} }
-  if(cli.auto){ appendLog("CLI: /auto — running all checks on "+cli.input); window.setTimeout(function(){ runAllChecks(true); },250); }
-  else setStatus("CLI: Hawk folder prefilled — click 'Run All Checks'.","muted");
+  if(cli.auto){ appendLog("CLI: /auto - running all checks on "+cli.input); window.setTimeout(function(){ runAllChecks(true); },250); }
+  else setStatus("CLI: Hawk folder prefilled - click 'Run All Checks'.","muted");
   return true; }
 
 /* ---------- self-update (VERBATIM family) ---------- */
@@ -2538,7 +2538,7 @@ function checkSelfUpdate(){
         if(!url) url="https://github.com/"+SELF_REPO+"/releases/download/v"+latest+"/"+SELF_HTA;
         SELF_LATEST=latest; SELF_ASSET_URL=url;
         var b=$("selfUpd"); if(b){ b.innerHTML="Update to v"+latest; b.className="btn primary";
-          b.title="A newer "+SELF_HTA+" (v"+latest+") is on GitHub — click to download & replace this file"; }
+          b.title="A newer "+SELF_HTA+" (v"+latest+") is on GitHub - click to download & replace this file"; }
       }catch(e){} };
     x.send();
   }catch(e){}
@@ -2561,9 +2561,9 @@ function doSelfUpdate(){
   try{ var r=runBat(['powershell -NoProfile -ExecutionPolicy Bypass -File "'+ps1+'" > "__LOG__" 2>&1']);
     try{ fso.DeleteFile(ps1); }catch(e0){}
     if((r.log+"").indexOf("SELFUPD_OK")>=0){ var b=$("selfUpd"); if(b) b.className="btn primary hide";
-      setStatus("Updated to v"+SELF_LATEST+" — CLOSE and reopen the app to run the new version.","ok");
+      setStatus("Updated to v"+SELF_LATEST+" - CLOSE and reopen the app to run the new version.","ok");
       try{ alert("Update installed (v"+SELF_LATEST+").\n\nClose and reopen "+SELF_HTA+" to run the new version."); }catch(e){}
-    } else { appendLog("--- self-update ---\n"+r.log); setStatus("Self-update failed — see log; download manually from GitHub if needed.","err"); }
+    } else { appendLog("--- self-update ---\n"+r.log); setStatus("Self-update failed - see log; download manually from GitHub if needed.","err"); }
   }catch(e){ setStatus("Self-update failed: "+e.message,"err"); }
 }
 
@@ -2648,7 +2648,7 @@ function init(){
 
   $("logToggle").onclick=function(){ var l=$("log");
     if(l.style.display==="none"||!l.style.display){
-      if(!trimStr(l.innerHTML.replace(/<[^>]*>/g,""))){ l.innerHTML='<span class="muted">(empty — run output appears here.)</span>'; l.setAttribute("data-ph","1"); }
+      if(!trimStr(l.innerHTML.replace(/<[^>]*>/g,""))){ l.innerHTML='<span class="muted">(empty - run output appears here.)</span>'; l.setAttribute("data-ph","1"); }
       l.style.display="block"; this.innerHTML="Hide log";
     } else { l.style.display="none"; this.innerHTML="Show log"; } };
 
@@ -2709,23 +2709,23 @@ window.onload=function(){ init(); try{ window.setTimeout(checkSelfUpdate,600); }
     <span class="x" onclick="closeHelp()" title="Close">&times;</span>
     <h2>HawkTriage Wrapper <span class="muted" style="font-size:13px;font-weight:400" id="helpVer"></span></h2>
     <div class="gh muted">GitHub: <span class="lnk" onclick="openUrl(GITHUB)">https://github.com/bpmorris22/HawkTriage-Wrapper</span></div>
-    <p>A single-file GUI for <b>M365 / Entra ID BEC triage</b> over a <b>Hawk output folder</b>. Phase 1 runs the section-10 <b>Persistence &amp; Lateral Movement</b> checks — for each vector it auto-locates the right Hawk CSV, applies an incident-window + IOC filter, and highlights suspicious rows so you can confirm or rule out attacker persistence quickly. No external tool is launched: this reads the CSVs Hawk already produced.</p>
+    <p>A single-file GUI for <b>M365 / Entra ID BEC triage</b> over a <b>Hawk output folder</b>. Phase 1 runs the section-10 <b>Persistence &amp; Lateral Movement</b> checks - for each vector it auto-locates the right Hawk CSV, applies an incident-window + IOC filter, and highlights suspicious rows so you can confirm or rule out attacker persistence quickly. No external tool is launched: this reads the CSVs Hawk already produced.</p>
     <h3>Quick start</h3>
     <ul>
-      <li><b>Browse</b> to the Hawk output folder (the one containing a <code>Tenant\</code> subfolder). The case label and tenant domain are auto-guessed from the first user folder / <code>EntraIDUsers.csv</code> — overwrite if wrong.</li>
+      <li><b>Browse</b> to the Hawk output folder (the one containing a <code>Tenant\</code> subfolder). The case label and tenant domain are auto-guessed from the first user folder / <code>EntraIDUsers.csv</code> - overwrite if wrong.</li>
       <li>Set the <b>incident window</b> (From / To, UTC) and paste any <b>IOCs</b> (attacker IPs, session IDs). Then <b>Run All Checks</b>.</li>
       <li>Each tab shows a badge: <code>(n!)</code> IOC hits, <code>(n?)</code> suspicious, <code>(n)</code> rows. Export the <b>flagged CSVs</b> and the <b>section-10 markdown</b> from the Summary tab.</li>
     </ul>
     <h3>Command line</h3>
     <p><code>mshta "HawkTriage-Wrapper.hta" "&lt;hawkFolder&gt;" ["&lt;outDir&gt;"] [/auto] [/from:yyyy-MM-dd] [/to:yyyy-MM-dd] [/user:&lt;upn&gt;]</code></p>
     <ul>
-      <li><code>/auto</code> — run all checks immediately and write the flagged CSVs + <code>persistence_check_matrix.md</code> + <code>runinfo.json</code>.</li>
-      <li><code>/from: /to:</code> — incident window (UTC, inclusive). <b>Deviation from the rest of the toolkit:</b> here the window <i>participates in scoring</i> (in_window / suspicious), because BEC persistence is defined relative to the window. Everywhere else the case window filters-but-never-scores.</li>
-      <li><b>Tenant / case label</b> is required — it names <code>_Processed\&lt;label&gt;\HawkTriage</code> next to this app (family convention). Guessed from the tenant domain of the first user@ folder, else the first UPN in EntraIDUsers.csv, else the Hawk folder name.</li>
+      <li><code>/auto</code> - run all checks immediately and write the flagged CSVs + <code>persistence_check_matrix.md</code> + <code>runinfo.json</code>.</li>
+      <li><code>/from: /to:</code> - incident window (UTC, inclusive). <b>Deviation from the rest of the toolkit:</b> here the window <i>participates in scoring</i> (in_window / suspicious), because BEC persistence is defined relative to the window. Everywhere else the case window filters-but-never-scores.</li>
+      <li><b>Tenant / case label</b> is required - it names <code>_Processed\&lt;label&gt;\HawkTriage</code> next to this app. Guessed from the tenant domain of the first user@ folder, else the first UPN in EntraIDUsers.csv, else the Hawk folder name.</li>
     </ul>
     <h3>IOC sources (merged, deduped, in order)</h3>
     <ul>
-      <li>The toolkit <code>IOC.txt</code> next to this app (one term per line, <code>#</code> comments) — one list covers the whole engagement.</li>
+      <li>The toolkit <code>IOC.txt</code> next to this app (one term per line, <code>#</code> comments) - one list covers the whole engagement.</li>
       <li>Any legacy <code>%USERPROFILE%\.hawk_triage_iocs.txt</code> (continuity with the old Python tool).</li>
       <li>Whatever you type or Import into the IOC box. Matching is case-insensitive substring across every cell of a row.</li>
     </ul>
@@ -2736,33 +2736,33 @@ window.onload=function(){ init(); try{ window.setTimeout(checkSelfUpdate,600); }
       <li><b>Permissions</b>: Add-MailboxPermission/SendAs to a non-system principal in the window = suspicious (NT AUTHORITY, Discovery/Organization Management treated as system noise).</li>
       <li><b>Consent</b>: Consent_Grants.csv High-Risk = in_window (no date column); EntraIDAuditLogs "Consent to application" in the window = suspicious.</li>
       <li><b>MFA / Passwords / RBAC / eDiscovery</b>: the relevant operation inside the incident window = suspicious; the same operation outside the window = in_window (context).</li>
-      <li>"Suspicious" is a <i>triage hint, not a finding</i> — confirm every flagged row out-of-band (an external forwarder may be a real migration; a password change may be the IR reset; an RBAC change may be the responder).</li>
+      <li>"Suspicious" is a <i>triage hint, not a finding</i> - confirm every flagged row out-of-band (an external forwarder may be a real migration; a password change may be the IR reset; an RBAC change may be the responder).</li>
     </ul>
     <h3>Known limitation</h3>
     <p>Hawk's PowerShell exporter stores <code>Tenant\EntraIDAuditLogs.csv</code> <code>InitiatedBy</code>/<code>TargetResources</code> as serialized .NET type names ("Microsoft.Graph.PowerShell.Models…") rather than plain JSON, so per-user filtering cannot match on it. If you need a per-user Entra audit view, re-pull from the Microsoft Graph audit API (or Entra portal export), which preserves the inner fields, and drop the CSV into the Tenant folder.</p>
     <h3>Notes</h3>
     <ul>
-      <li>Dedup: Hawk emits each record into full / <code>Simple_</code> / <code>_Investigate_</code> views — rows are deduplicated by record Id so a single event counts once.</li>
-      <li>Columns are resizable — drag a header's right edge; double-click to reset (remembered per tab).</li>
+      <li>Dedup: Hawk emits each record into full / <code>Simple_</code> / <code>_Investigate_</code> views - rows are deduplicated by record Id so a single event counts once.</li>
+      <li>Columns are resizable - drag a header's right edge; double-click to reset (remembered per tab).</li>
     </ul>
     <h3>IOC Sweep tab (v0.3.0)</h3>
     <ul>
-      <li>A generic recursive substring sweep over <b>CSV / JSON / JSONL / TXT</b> — the backstop for anything the structured checks don't cover. Pick a scan folder (defaults to the Hawk folder), choose file types, and <b>Scan</b>. Uses the IOC list from Setup (case-insensitive substring across every cell).</li>
+      <li>A generic recursive substring sweep over <b>CSV / JSON / JSONL / TXT</b> - the backstop for anything the structured checks don't cover. Pick a scan folder (defaults to the Hawk folder), choose file types, and <b>Scan</b>. Uses the IOC list from Setup (case-insensitive substring across every cell).</li>
       <li>Each result row is a file with hits; click it to see the per-IOC breakdown and a preview of the first 50 matching rows.</li>
       <li><b>Export filtered</b> writes only matching rows (＋ an <code>IOC_Hit</code> column); <b>Export flagged</b> writes ALL rows with matches tagged in <code>IOC_Hit</code>. Both mirror the folder layout into a <code>ioc_sweep_&lt;stamp&gt;</code> tree with <code>*_threat_filtered.*</code> files plus a consolidated <code>all_hits.csv</code>. Excel (.xlsx) scanning is intentionally omitted.</li>
     </ul>
     <h3>User Activity tab (v0.2.0)</h3>
     <ul>
       <li>Click <b>Load user activity</b> to parse the auth / mailbox / rules / admin logs across the Hawk folder (respects the User scope + incident window). Sub-tabs: Overview, Authentication, Mailbox, Rules, Admin, Timeline (merged), Sessions, Indicators, Attachments, Watchlists.</li>
-      <li><b>Sessions</b> is the AitM cookie-replay detector — an OWA SessionId seen across &gt;1 IP / OS / browser is a <span class="fl fl-replay">replay</span> candidate. <b>Indicators</b> pivots on IP / session / correlation / user-agent / client-app; a selector seen under &gt;1 user is flagged <span class="fl fl-cross">cross-user</span>.</li>
-      <li>Extra row tags: <span class="fl fl-spray">spray</span> — a successful sign-in from an IP that the same account previously <i>failed</i> on (failed&rarr;success "landing", the Overview lists the IP/user pairs); <span class="fl fl-script">scripted/legacy client</span> — a non-interactive tool or basic-auth surface (BAV2ROPC, python, axios, okhttp, curl/wget, PowerShell, or POP3 / IMAP4 / Authenticated SMTP / Other clients).</li>
-      <li><b>Travel</b> (v0.5.0) — per-user <i>consecutive distinct-IP pairs</i> whose geographic separation could not be covered in the elapsed time (&ge;500 km AND &gt;900 km/h, or &ge;500 km within 5 min). Click <b>Compute travel</b> (operator-initiated — never runs in <code>/auto</code>; ip-api free tier, not licensed for commercial use). Suppressed by default and always <i>counted, never silent</i>: allowed-IP pairs, <b>Microsoft infra</b> (M365 logs backend IPs as actors) and <b>same-ASN pairs</b> (cloud SWG / VPN multi-exit — the #1 enterprise FP; intra-provider attacker hops are the replay detector's job). Mobile-carrier pairs are annotated, not hidden (CGNAT geo unreliable). It complements the replay detector: replay catches one <i>cookie</i> on many devices, travel catches one <i>account</i> in two places.</li>
-      <li><b>Enrich IPs (geo)</b> looks up country / city / ASN via ip-api.com (~40/min, cached to <code>HawkTriage-Wrapper.geocache.json</code>; merges a legacy <code>~/.hawk_triage_geo_cache.json</code>). Free tier — not licensed for commercial use.</li>
+      <li><b>Sessions</b> is the AitM cookie-replay detector - an OWA SessionId seen across &gt;1 IP / OS / browser is a <span class="fl fl-replay">replay</span> candidate. <b>Indicators</b> pivots on IP / session / correlation / user-agent / client-app; a selector seen under &gt;1 user is flagged <span class="fl fl-cross">cross-user</span>.</li>
+      <li>Extra row tags: <span class="fl fl-spray">spray</span> - a successful sign-in from an IP that the same account previously <i>failed</i> on (failed&rarr;success "landing", the Overview lists the IP/user pairs); <span class="fl fl-script">scripted/legacy client</span> - a non-interactive tool or basic-auth surface (BAV2ROPC, python, axios, okhttp, curl/wget, PowerShell, or POP3 / IMAP4 / Authenticated SMTP / Other clients).</li>
+      <li><b>Travel</b> (v0.5.0) - per-user <i>consecutive distinct-IP pairs</i> whose geographic separation could not be covered in the elapsed time (&ge;500 km AND &gt;900 km/h, or &ge;500 km within 5 min). Click <b>Compute travel</b> (operator-initiated - never runs in <code>/auto</code>; ip-api free tier, not licensed for commercial use). Suppressed by default and always <i>counted, never silent</i>: allowed-IP pairs, <b>Microsoft infra</b> (M365 logs backend IPs as actors) and <b>same-ASN pairs</b> (cloud SWG / VPN multi-exit - the #1 enterprise FP; intra-provider attacker hops are the replay detector's job). Mobile-carrier pairs are annotated, not hidden (CGNAT geo unreliable). It complements the replay detector: replay catches one <i>cookie</i> on many devices, travel catches one <i>account</i> in two places.</li>
+      <li><b>Enrich IPs (geo)</b> looks up country / city / ASN via ip-api.com (~40/min, cached to <code>HawkTriage-Wrapper.geocache.json</code>; merges a legacy <code>~/.hawk_triage_geo_cache.json</code>). Free tier - not licensed for commercial use.</li>
       <li><b>Watchlists</b>: the IOC list is shared with the Compromise Checks; <b>Allowed IPs</b> (known-good) tag rows GREEN and suppress IOC/replay, persisted to <code>%USERPROFILE%\.hawk_triage_allowed_ips.txt</code> (the live store from the old Python tool).</li>
-      <li><b>Apply window</b> / <b>Reset window</b> re-filter the already-parsed events to (or clear) the Window from/to — no re-parse. Click a <b>Sessions</b> row to pivot the Timeline to that OWA cookie. <b>Add pivot IPs &rarr; IOCs</b> merges every Indicators IP into the Setup IOC list; <b>Copy tab (TSV)</b> copies the current sub-tab for case notes.</li>
+      <li><b>Apply window</b> / <b>Reset window</b> re-filter the already-parsed events to (or clear) the Window from/to - no re-parse. Click a <b>Sessions</b> row to pivot the Timeline to that OWA cookie. <b>Add pivot IPs &rarr; IOCs</b> merges every Indicators IP into the Setup IOC list; <b>Copy tab (TSV)</b> copies the current sub-tab for case notes.</li>
       <li>Export the current sub-tab to CSV, or the Indicators pivot as CSV / JSONL / <b>STIX 2.1</b> bundle. In <code>/auto</code> mode <code>indicators.csv</code> + <code>indicators.stix.json</code> are written, the top cross-user pivots are added to <code>runinfo.json</code>, and <code>persistence_check_matrix.md</code> gains a session / cross-user / indicator-IP appendix.</li>
     </ul>
-    <p class="muted" style="font-size:11px">MIT © 2026 Ben Morris — click the link above for the full README &amp; releases.</p>
+    <p class="muted" style="font-size:11px">MIT © 2026 Ben Morris - click the link above for the full README &amp; releases.</p>
   </div>
 </div>
 
