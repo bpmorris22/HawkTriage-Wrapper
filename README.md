@@ -1,6 +1,6 @@
-# HawkTriage-Wrapper
+# Hawk Triage Tool
 
-A single-file GUI for **Microsoft 365 / Entra ID Business Email Compromise (BEC) triage** over a [Hawk](https://github.com/T0pCyber/hawk) output folder. It turns the CSV/JSON that Hawk already exported into an interactive, suspicion-scored investigation across three engines: **section-10 persistence checks**, **user-activity reconstruction** (AiTM session-replay, impossible travel, indicator pivots), and a **generic IOC sweep**. One `.hta`, no install.
+A single-file GUI for **Microsoft 365 / Entra ID Business Email Compromise (BEC) triage** over a [Hawk](https://github.com/T0pCyber/hawk) output folder. It turns the CSV/JSON that Hawk already exported into an interactive, suspicion-scored investigation across three engines: **section-10 persistence checks**, **user-activity reconstruction** (AiTM session-replay, impossible travel, indicator pivots), and a **generic IOC sweep**. One `.hta` (`HawkTriage-Wrapper.hta`), no install.
 
 It is **pure-ingest**: there is no external engine to download. It reads the CSVs Hawk (classic T0pCyber or the Microsoft MT fork) produced and does all parsing in-app with an RFC-4180 CSV state machine that survives Hawk's JSON-in-cell `AuditData` columns.
 
@@ -38,7 +38,7 @@ It is **pure-ingest**: there is no external engine to download. It reads the CSV
   - **Travel**: impossible-travel detection (≥500 km AND >900 km/h, or ≥500 km within 5 min). Operator-initiated (**Compute travel**, never in `/auto`); Microsoft-infra and same-ASN pairs suppressed by default (counted, never silent); mobile carriers annotated. It complements Sessions: replay catches one cookie on many devices, travel catches one account in two places.
   - **Indicators**: pivots IP / session / correlation / user-agent / client-app; selectors seen under more than one user are flagged **cross-user**; optional geo (country/city/ASN). **Add pivot IPs → IOCs** promotes discovered IPs into the shared list in one click.
   - Extra auth tags: **spray** (successful auth from a failed→success "landing" IP) and **scripted/legacy** (BAV2ROPC, python, axios, POP/IMAP, PowerShell, and similar).
-  - **Watchlists**: the shared IOC list plus **Allowed IPs** (known-good; tags green and suppresses IOC/replay/travel), persisted to `%USERPROFILE%\.hawk_triage_allowed_ips.txt`.
+  - **Watchlists**: the shared IOC list plus **Allowed IPs** (known-good; tags green and suppresses IOC/replay/travel), persisted to `%USERPROFILE%\.hawk_triage_allowed_ips.txt`. Also holds an optional **ip-api.com Pro API key** (see Notes).
 - **IOC Sweep**: a generic recursive substring sweep over CSV / JSON / JSONL / TXT for anything the structured views don't model. **Export filtered** (matching rows only) or **Export flagged** (all rows, matches tagged) into a mirrored `ioc_sweep_<stamp>` tree with a consolidated `all_hits.csv`.
 
 ## Command line
@@ -64,7 +64,7 @@ mshta "HawkTriage-Wrapper.hta" "<hawkFolder>" ["<outDir>"] [/auto] [/from:yyyy-M
 
 ## Notes
 
-- **Geo lookups use [ip-api.com](https://ip-api.com)** (free tier, plain HTTP, ~45/min, cached permanently in a sidecar), which is **not licensed for commercial use**. Lookups are operator-initiated (Enrich IPs, Compute travel) and throttled; `/auto` never contacts the network. Use a licensed geo source for commercial engagements.
+- **Geo lookups use [ip-api.com](https://ip-api.com).** The **free tier** (plain HTTP, ~45/min, cached permanently in a sidecar) is **not licensed for commercial use**. For a licensed, HTTPS, uncapped and faster lookup, paste an **ip-api.com Pro API key** in the **Watchlists** sub-tab; once set, both Enrich IPs and Compute travel use the Pro endpoint (`pro.ip-api.com`). The key is stored locally in the settings sidecar. Either way, lookups are operator-initiated and `/auto` never contacts the network.
 - **Suspicious is a triage hint, not a finding.** An external forwarder may be a real migration; a password change may be the IR reset; a session/travel/indicator row is a candidate. Confirm every flagged row out-of-band before it enters a report. The evidence is the raw Hawk CSV row, not the tool's tint.
 - M365 audit logs record **Microsoft backend/proxy IPs** as actors, and **cloud SWG / VPN** egress hops cities constantly. Travel suppresses both by default (toggle to include), and you should expect Microsoft IPs in Indicators without chasing them.
 - Hawk's PowerShell exporter stores `Tenant\EntraIDAuditLogs.csv` `InitiatedBy`/`TargetResources` as serialized .NET type names, so per-user filtering can't match them. Re-pull from the Graph audit API if you need per-user Entra audit fidelity.

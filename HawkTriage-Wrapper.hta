@@ -3,10 +3,10 @@
 <head>
 <meta http-equiv="x-ua-compatible" content="IE=edge">
 <meta http-equiv="Content-Type" content="text/html; charset=utf-8">
-<title>HawkTriage Wrapper</title>
+<title>Hawk Triage Tool</title>
 <HTA:APPLICATION
   ID="hawkHta"
-  APPLICATIONNAME="HawkTriage Wrapper"
+  APPLICATIONNAME="Hawk Triage Tool"
   BORDER="thick"
   CAPTION="yes"
   SCROLL="auto"
@@ -118,7 +118,7 @@
 </head>
 <body>
 <header>
-  <h1>HawkTriage Wrapper <small>&middot; M365 / Entra BEC triage <span id="appver"></span></small></h1>
+  <h1>Hawk Triage Tool <small>&middot; M365 / Entra BEC triage <span id="appver"></span></small></h1>
   <span class="pill" id="srcpill">no Hawk folder loaded</span>
   <span style="float:right">
     <button class="btn" id="helpBtn" onclick="openHelp()" title="Help, about &amp; GitHub link">Help</button>
@@ -248,7 +248,7 @@ Tip: set the tenant domain and incident window first, then click 'Run All Checks
         <button class="btn primary" id="uaTravelBtn" title="Fetch lat/lon for any un-enriched IPs (ip-api.com, ~1 per 1.6 s), then evaluate per-user consecutive IP pairs for impossible travel. Operator-initiated only - never runs in /auto.">Compute travel</button>
         <label style="font-size:12px" title="M365 audit logs record Microsoft backend/proxy IPs as actors - they generate constant wild pairs, so they are suppressed unless checked."><input type="checkbox" id="travMsft"> include Microsoft infra</label>
         &nbsp;<label style="font-size:12px" title="Cloud SWG / corporate VPN multi-exit (e.g. Zscaler) is the #1 enterprise FP: same user, same provider, different exit cities all day. Suppressed unless checked - the replay/AiTM detector owns intra-provider hops."><input type="checkbox" id="travAsn"> include same-ASN pairs</label>
-        <span class="muted" style="font-size:11px;margin-left:8px">ip-api.com free tier (not licensed for commercial use); lookups are operator-initiated only</span>
+        <span class="muted" style="font-size:11px;margin-left:8px">ip-api.com geo (free tier not licensed for commercial use; add a Pro key in Watchlists for HTTPS + commercial use). Lookups are operator-initiated only</span>
         <div class="muted" id="travAcct" style="font-size:11px;margin-top:4px">Not computed yet. Click "Compute travel".</div>
       </div>
       <div id="uaOverview" class="dl hide" style="max-height:52vh;white-space:pre-wrap"></div>
@@ -260,6 +260,9 @@ Tip: set the tenant domain and incident window first, then click 'Run All Checks
         <label class="fld" style="margin-top:8px">Allowed IPs (known-good - corporate VPN, MS service, MSP egress; tag rows GREEN and suppress IOC/replay). Persisted to <span class="mono">%USERPROFILE%\.hawk_triage_allowed_ips.txt</span></label>
         <textarea id="uaAllowBox" rows="4" style="width:70%"></textarea>
         <button class="btn" id="uaAllowSave">Save Allowed IPs</button>
+        <label class="fld" style="margin-top:8px" title="Optional ip-api.com Pro API key. When set, geo lookups use the Pro HTTPS endpoint (pro.ip-api.com): licensed for commercial use, HTTPS, and no ~45/min free-tier cap (enrichment runs faster). Stored locally in the settings sidecar next to this app.">ip-api.com Pro API key (optional): enables HTTPS + commercial-use licensing + faster enrichment. Leave blank to use the free tier.</label>
+        <input class="txt" id="uaGeoKey" style="width:50%" placeholder="paste your ip-api.com Pro key">
+        <button class="btn" id="uaGeoKeySave">Save key</button>
       </div>
       <div class="muted" id="uaFoot" style="font-size:11px;margin-top:6px">Row shading: <span class="fl fl-allow">allowed IP</span> &middot; <span class="fl fl-replay">replay</span> (AitM - same OWA session across &gt;1 IP/OS/browser) &middot; <span class="fl fl-ioc">IOC</span> &middot; <span class="fl fl-spray">spray</span> (failed&rarr;success landing IP) &middot; <span class="fl fl-script">scripted</span> (BAV2ROPC, python, axios, POP/IMAP&hellip;) &middot; <span class="fl fl-travel">TRAVEL</span> (impossible-travel pair, Travel sub-tab) &middot; <span class="fl fl-susp">sensitive</span> op &middot; <span class="fl fl-cross">cross-user</span> (Indicators). Max 2000 rows shown.</div>
     </div>
@@ -299,7 +302,7 @@ Tip: set the tenant domain and incident window first, then click 'Run All Checks
 <script language="JScript">
 "use strict";
 
-var APP_VERSION = "0.5.1";
+var APP_VERSION = "0.6.0";
 var APP_NAME = "HawkTriage";
 var QUERY = "";
 var MAXROWS = 2000;
@@ -1447,6 +1450,9 @@ var UA_TAGGER=null, UA_REPLAYS={};
 var UA_SPRAY={};             // ip -> count of (ip,user) pairs with a failed->success landing (B8)
 var UA_SPRAY_PAIRS=[];       // [{ip,user}] for the Overview line
 var UA_GEO_RUNNING=false;    // geo throttle-queue guard (B9b)
+var GEO_KEY="";              // ip-api.com Pro API key (optional; HTTPS pro endpoint + higher rate)
+function geoDelay(){ return GEO_KEY?300:1600; }        // Pro key lifts the free-tier ~45/min cap
+function geoRate(){ return GEO_KEY?"~3 per second (Pro key)":"~1 per 1.6 s"; }
 var UA_VIEWROWS=[], UA_CURCOLS=[], UA_LOADMSG="";
 
 var UA_CAT=[
@@ -1818,7 +1824,10 @@ function geoLookup(ip, force){
   var res;
   if(geoIsPrivate(ip)){ res=UA_GEO[ip]||{country:"Private/RFC1918",city:"",as:"",isp:"",org:""}; }
   else{ try{ var x=new ActiveXObject("MSXML2.ServerXMLHTTP.6.0"); x.setTimeouts(2000,3000,4000,4000);
-      x.open("GET","http://ip-api.com/json/"+ip+"?fields=status,country,regionName,city,isp,org,as,lat,lon",false); x.send();
+      // ip-api Pro key (optional): HTTPS pro endpoint, licensed for commercial use, higher rate cap
+      var geoHost=GEO_KEY?"https://pro.ip-api.com/json/":"http://ip-api.com/json/";
+      var geoQ="?fields=status,country,regionName,city,isp,org,as,lat,lon"+(GEO_KEY?("&key="+encodeURIComponent(GEO_KEY)):"");
+      x.open("GET",geoHost+ip+geoQ,false); x.send();
       if(x.status===200){ var d=JSON.parse(x.responseText+"");
         if(d.status==="success"){ res={country:d.country||"",region:d.regionName||"",city:d.city||"",isp:d.isp||"",org:d.org||"",as:d["as"]||""};
           if(typeof d.lat==="number") res.lat=d.lat; if(typeof d.lon==="number") res.lon=d.lon; }
@@ -1843,7 +1852,7 @@ function uaEnrich(){
     if(geoIsPrivate(v)){ geoLookup(v); priv++; } else queue.push(v); }
   if(!queue.length){ geoSaveCache(); setStatus("Geo cache already covers every public IP ("+priv+" private resolved).","ok"); if(UA_TAB==="indicators") uaRenderActive(); return; }
   uaEnrichStart(queue, false, null,
-    "Geo-enriching "+queue.length+" public IP(s) at ~1 per 1.6 s (this may take a while - leave the tab open)…");
+    "Geo-enriching "+queue.length+" public IP(s) at "+geoRate()+" (leave the tab open)…");
 }
 /* shared queue starter - force re-fetches lat/lon-less cache entries (travel path only);
    onDone fires after the queue drains (used by Compute travel to recompute). */
@@ -1865,7 +1874,7 @@ function uaEnrichStep(st){
   if(st.force || !UA_GEO[ip]){ try{ geoLookup(ip, st.force); }catch(e){} st.done++; }
   if(st.done>0 && st.done%10===0) geoSaveCache();
   try{ $("uaStatus").innerHTML=esc("geo "+st.idx+"/"+st.queue.length+"… ("+ip+")"); }catch(e2){}
-  window.setTimeout(function(){ uaEnrichStep(st); }, 1600);
+  window.setTimeout(function(){ uaEnrichStep(st); }, geoDelay());
 }
 
 /* =========================================================================================
@@ -1954,7 +1963,7 @@ function uaTravelCompute(){
     if(geoIsPrivate(e.ip)) continue; if(!geoHasLatLon(UA_GEO[e.ip])) need[e.ip]=1; }
   var list=keysOf(need);
   if(list.length){ uaEnrichStart(list, true, uaTravelComputeNow,
-      "Travel: fetching lat/lon for "+list.length+" IP(s) at ~1 per 1.6 s - travel computes when the queue drains…"); return; }
+      "Travel: fetching lat/lon for "+list.length+" IP(s) at "+geoRate()+"; travel computes when the queue drains…"); return; }
   uaTravelComputeNow();
 }
 function travToggle(){
@@ -1972,6 +1981,13 @@ function allowedSaveFromBox(){ var parts=String($("uaAllowBox").value).split(/[\
   try{ var p=allowedPath(); if(p) writeUtf8(p, out.join("\r\n")+"\r\n"); setStatus("Saved "+out.length+" allowed IP(s) to "+p,"ok"); }
   catch(e){ setStatus("Save allowed IPs failed: "+e.message,"err"); }
   if(UA_LOADED){ uaRebuildTagger(); uaRenderActive(); }
+}
+/* ip-api.com Pro API key (optional) - persisted in the settings sidecar; when set, geoLookup uses
+   the HTTPS pro endpoint (commercial-use licensed, higher rate). */
+function saveGeoKey(){
+  GEO_KEY=trimStr($("uaGeoKey").value);
+  SETTINGS.ipapiKey=GEO_KEY; saveSettings();
+  setStatus(GEO_KEY?"ip-api Pro key saved. Geo now uses the Pro HTTPS endpoint (commercial-use licensed).":"ip-api key cleared. Geo uses the free tier.","ok");
 }
 
 /* ---------- exports ---------- */
@@ -2180,6 +2196,7 @@ function renderUA(){
   ACTIVE_TBL="uatbl"; ACTIVE_SCROLL="uaScroll"; ACTIVE_RENDER=uaRenderActive; SUBTAB=UA_TAB;
   $("uaIocBox").value=$("iocBox").value;
   $("uaAllowBox").value=keysOf(UA_ALLOWED).join("\r\n");
+  try{ $("uaGeoKey").value=GEO_KEY; }catch(eGk){}
   if(!UA_LOADED){ $("uaTabs").innerHTML=""; showEl("uaOverview",false); showEl("uaScroll",false); showEl("uaWatch",false); showEl("uaTravelBar",false); return; }
   uaBuildSubtabs(); uaRenderActive();
 }
@@ -2577,13 +2594,14 @@ function closeHelp(){ showEl("helpModal",false); }
 function init(){
   try{ window.resizeTo(1360,940); }catch(e){}
   $("appver").innerHTML="&middot; v"+APP_VERSION;
-  try{ document.title="HawkTriage Wrapper v"+APP_VERSION; }catch(e){}
+  try{ document.title="Hawk Triage Tool v"+APP_VERSION; }catch(e){}
   $("tblScroll").onscroll=applyFreeze;
   $("uaScroll").onscroll=applyFreeze;
   loadSettings();
   loadToolkitIoc();
   allowedLoad();
   geoLoadCache();
+  GEO_KEY=(SETTINGS && SETTINGS.ipapiKey)?String(SETTINGS.ipapiKey):"";
 
   var zoom=0.9; var zContent=$("content");
   function applyZoom(){ zContent.style.zoom=zoom; var p=Math.round(zoom*100)+"%";
@@ -2635,6 +2653,7 @@ function init(){
     qTimer=window.setTimeout(function(){ UA_QUERY=lc(trimStr($("uaQ").value)); uaRenderActive(); },150); };
   $("uaIocSave").onclick=function(){ $("iocBox").value=$("uaIocBox").value; if(UA_LOADED){ uaRebuildTagger(); uaRenderActive(); } setStatus("IOCs applied to User Activity tagging","ok"); };
   $("uaAllowSave").onclick=allowedSaveFromBox;
+  $("uaGeoKeySave").onclick=saveGeoKey;
 
   $("swScanBtn").onclick=swScan;
   $("swExpFilteredBtn").onclick=function(){ swExport("filtered"); };
@@ -2707,7 +2726,7 @@ window.onload=function(){ init(); try{ window.setTimeout(checkSelfUpdate,600); }
 <div id="helpModal" class="modal hide" onclick="if((event.srcElement||{}).id==='helpModal')closeHelp()">
   <div class="mcard">
     <span class="x" onclick="closeHelp()" title="Close">&times;</span>
-    <h2>HawkTriage Wrapper <span class="muted" style="font-size:13px;font-weight:400" id="helpVer"></span></h2>
+    <h2>Hawk Triage Tool <span class="muted" style="font-size:13px;font-weight:400" id="helpVer"></span></h2>
     <div class="gh muted">GitHub: <span class="lnk" onclick="openUrl(GITHUB)">https://github.com/bpmorris22/HawkTriage-Wrapper</span></div>
     <p>A single-file GUI for <b>M365 / Entra ID BEC triage</b> over a <b>Hawk output folder</b>. Phase 1 runs the section-10 <b>Persistence &amp; Lateral Movement</b> checks - for each vector it auto-locates the right Hawk CSV, applies an incident-window + IOC filter, and highlights suspicious rows so you can confirm or rule out attacker persistence quickly. No external tool is launched: this reads the CSVs Hawk already produced.</p>
     <h3>Quick start</h3>
@@ -2757,7 +2776,7 @@ window.onload=function(){ init(); try{ window.setTimeout(checkSelfUpdate,600); }
       <li><b>Sessions</b> is the AitM cookie-replay detector - an OWA SessionId seen across &gt;1 IP / OS / browser is a <span class="fl fl-replay">replay</span> candidate. <b>Indicators</b> pivots on IP / session / correlation / user-agent / client-app; a selector seen under &gt;1 user is flagged <span class="fl fl-cross">cross-user</span>.</li>
       <li>Extra row tags: <span class="fl fl-spray">spray</span> - a successful sign-in from an IP that the same account previously <i>failed</i> on (failed&rarr;success "landing", the Overview lists the IP/user pairs); <span class="fl fl-script">scripted/legacy client</span> - a non-interactive tool or basic-auth surface (BAV2ROPC, python, axios, okhttp, curl/wget, PowerShell, or POP3 / IMAP4 / Authenticated SMTP / Other clients).</li>
       <li><b>Travel</b> (v0.5.0) - per-user <i>consecutive distinct-IP pairs</i> whose geographic separation could not be covered in the elapsed time (&ge;500 km AND &gt;900 km/h, or &ge;500 km within 5 min). Click <b>Compute travel</b> (operator-initiated - never runs in <code>/auto</code>; ip-api free tier, not licensed for commercial use). Suppressed by default and always <i>counted, never silent</i>: allowed-IP pairs, <b>Microsoft infra</b> (M365 logs backend IPs as actors) and <b>same-ASN pairs</b> (cloud SWG / VPN multi-exit - the #1 enterprise FP; intra-provider attacker hops are the replay detector's job). Mobile-carrier pairs are annotated, not hidden (CGNAT geo unreliable). It complements the replay detector: replay catches one <i>cookie</i> on many devices, travel catches one <i>account</i> in two places.</li>
-      <li><b>Enrich IPs (geo)</b> looks up country / city / ASN via ip-api.com (~40/min, cached to <code>HawkTriage-Wrapper.geocache.json</code>; merges a legacy <code>~/.hawk_triage_geo_cache.json</code>). Free tier - not licensed for commercial use.</li>
+      <li><b>Enrich IPs (geo)</b> looks up country / city / ASN via ip-api.com (~40/min on the free tier, cached to <code>HawkTriage-Wrapper.geocache.json</code>; merges a legacy <code>~/.hawk_triage_geo_cache.json</code>). The free tier is not licensed for commercial use; paste an <b>ip-api.com Pro API key</b> in the <b>Watchlists</b> sub-tab to switch to the Pro HTTPS endpoint (commercial-use licensed, no rate cap, faster enrichment). The key is stored locally in the settings sidecar.</li>
       <li><b>Watchlists</b>: the IOC list is shared with the Compromise Checks; <b>Allowed IPs</b> (known-good) tag rows GREEN and suppress IOC/replay, persisted to <code>%USERPROFILE%\.hawk_triage_allowed_ips.txt</code> (the live store from the old Python tool).</li>
       <li><b>Apply window</b> / <b>Reset window</b> re-filter the already-parsed events to (or clear) the Window from/to - no re-parse. Click a <b>Sessions</b> row to pivot the Timeline to that OWA cookie. <b>Add pivot IPs &rarr; IOCs</b> merges every Indicators IP into the Setup IOC list; <b>Copy tab (TSV)</b> copies the current sub-tab for case notes.</li>
       <li>Export the current sub-tab to CSV, or the Indicators pivot as CSV / JSONL / <b>STIX 2.1</b> bundle. In <code>/auto</code> mode <code>indicators.csv</code> + <code>indicators.stix.json</code> are written, the top cross-user pivots are added to <code>runinfo.json</code>, and <code>persistence_check_matrix.md</code> gains a session / cross-user / indicator-IP appendix.</li>
