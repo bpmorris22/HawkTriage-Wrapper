@@ -6,6 +6,22 @@ This is the family's **pure-ingest** member: there is no external engine to down
 
 📖 **[Field Manual](docs/HawkTriage-Manual.html)** — a self-contained HTML walkthrough (feature reference + row-tag legend + a four-phase BEC hunting methodology, all illustrated with synthetic demo data). Download it and open in any browser.
 
+## Screenshots
+
+> All screenshots use **synthetic demo data** — a fictional `contoso.com` tenant with TEST-NET (RFC 5737) IPs and fabricated geolocation. No real case data.
+
+**Sessions — AiTM cookie-replay detector.** An OWA session token seen from more than one OS *and* browser is flagged `AITM` and sorted to the top; click it to pivot the Timeline to that cookie's whole walk.
+
+![Sessions view — AiTM session S-AITM-9X at rank #1](images/sessions.png)
+
+**Travel — impossible travel.** Per-user consecutive IP hops faster than 900 km/h; the accounting line shows every suppression (Microsoft infra / same-ASN / allowed-IP) so nothing is silently dropped.
+
+![Travel view — flagged impossible-travel pairs with geo](images/travel.png)
+
+**Compromise Checks — section-10 persistence.** Flagged rows shade by severity (IOC / suspicious / in-window) with the reason inline — here an attacker inbox rule (IOC hit) and an external-webmail auto-forward (suspicious).
+
+![Inbox Rules check — flagged rows with severity shading](images/check.png)
+
 ## Quick start
 
 1. Put `HawkTriage-Wrapper.hta` anywhere and double-click it.
