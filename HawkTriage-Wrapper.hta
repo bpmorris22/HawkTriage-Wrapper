@@ -1,0 +1,2770 @@
+<!doctype html>
+<html>
+<head>
+<meta http-equiv="x-ua-compatible" content="IE=edge">
+<meta http-equiv="Content-Type" content="text/html; charset=utf-8">
+<title>HawkTriage Wrapper</title>
+<HTA:APPLICATION
+  ID="hawkHta"
+  APPLICATIONNAME="HawkTriage Wrapper"
+  BORDER="thick"
+  CAPTION="yes"
+  SCROLL="auto"
+  SINGLEINSTANCE="yes"
+  SHOWINTASKBAR="yes"
+  MAXIMIZEBUTTON="yes"
+  MINIMIZEBUTTON="yes"
+  INNERBORDER="no"
+  CONTEXTMENU="yes"
+  SELECTION="yes" />
+<!--
+  HawkTriage-Wrapper — M365 / Entra ID BEC triage over a Hawk output folder.
+  Phase 1 (v0.1.x): shared core + Compromise Checks (8 section-10 persistence vectors).
+  NO external engine exe — this is a pure-ingest family member; all "processing" is parsing
+  the Hawk CSVs the operator already has. Ground truth = the three Python tools this consolidates
+  (src/ in the dev folder); the tenant tool's flag logic is ported verbatim here.
+
+  DELIBERATE FAMILY DEVIATION (spec §2.3): the incident window PARTICIPATES in flagging here
+  (in_window / suspicious), because BEC persistence checks are *about* the window. Elsewhere in
+  the toolkit the case window filters-but-never-scores; documented in Help + BUILD-NOTES.
+-->
+<style>
+  html{margin:0;height:100%;background:#0d1117}
+  body{margin:0;height:100%;background:#0d1117;color:#e6edf3;font-family:Segoe UI,Tahoma,sans-serif;font-size:16px}
+  #content{zoom:0.9}
+  a{color:#58a6ff}
+  .mono{font-family:Consolas,"Courier New",monospace}
+  .muted{color:#8b949e}
+  .err{color:#f85149}
+  .ok{color:#3fb950}
+  header{padding:8px 14px;background:#161b22;border-bottom:1px solid #30363d}
+  header h1{display:inline-block;font-size:15px;margin:0;font-weight:600;vertical-align:middle}
+  header h1 small{color:#8b949e;font-weight:400}
+  .pill{display:inline-block;font-size:11px;color:#8b949e;border:1px solid #30363d;border-radius:20px;padding:2px 10px;margin-left:8px;vertical-align:middle}
+  .wrap{padding:12px 14px}
+  .card{background:#161b22;border:1px solid #30363d;border-radius:8px;padding:12px;margin-bottom:12px}
+  .card h3{margin:0 0 8px;font-size:11px;text-transform:uppercase;letter-spacing:.5px;color:#8b949e}
+  label.fld{display:block;margin:6px 0 2px;font-size:11px;color:#8b949e}
+  input.txt,select,textarea{background:#1c2330;border:1px solid #30363d;color:#e6edf3;border-radius:6px;padding:5px 8px;font-size:13px;font-family:Consolas,monospace}
+  input.wide{width:62%}
+  .btn{background:#1c2330;border:1px solid #30363d;color:#e6edf3;border-radius:6px;padding:6px 12px;font-size:13px;cursor:pointer;margin:2px}
+  .btn:hover{border-color:#58a6ff}
+  .btn.primary{background:#1f6feb;border-color:#1f6feb}
+  .btn.on{background:#1f6feb;border-color:#1f6feb;color:#fff}
+  .row{white-space:nowrap}
+  .stat{display:inline-block;background:#1c2330;border:1px solid #30363d;border-radius:8px;padding:6px 12px;margin:0 6px 6px 0;min-width:70px;vertical-align:top}
+  .stat .n{font-size:17px;font-weight:700;display:block}
+  .stat .l{font-size:10px;color:#8b949e;text-transform:uppercase;letter-spacing:.5px}
+  table{width:100%;border-collapse:collapse;font-size:12px}
+  th,td{text-align:left;padding:4px 7px;border-bottom:1px solid #30363d;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  th{background:#1c2330;cursor:pointer;color:#c9d1d9;position:relative;z-index:3;box-shadow:0 1px 0 #30363d}
+  th:hover{color:#58a6ff}
+  .cgrip{position:absolute;top:0;right:-4px;width:8px;height:100%;cursor:col-resize;z-index:6}
+  .cgrip:hover{background:#58a6ff;filter:alpha(opacity=45);opacity:.45}
+  td{max-width:420px}
+  /* incident-window / IOC flag row shading (spec §3 — exact hues #ff8a8a / #ffb870 / #ffe27a) */
+  tr.r-ioc td{background:#2a1416}
+  tr.r-ioc td.first{border-left:3px solid #ff8a8a}
+  tr.r-susp td{background:#2a1e12}
+  tr.r-susp td.first{border-left:3px solid #ffb870}
+  tr.r-inwin td{background:#2a2610}
+  tr.r-inwin td.first{border-left:3px solid #ffe27a}
+  tr.sel td{background:#1c2f4a}
+  /* User Activity row-tag shading (ported from the user-activity tool's COLOR_TAGS, dark-theme) */
+  tr.r-allow td{background:#12240f} tr.r-allow td.first{border-left:3px solid #a8f5a8}
+  tr.r-replay td{background:#2a1e12} tr.r-replay td.first{border-left:3px solid #ff8c00}
+  tr.r-fail td{background:#2a1416} tr.r-fail td.first{border-left:3px solid #ffd6d6}
+  tr.r-sensitive td{background:#241d10} tr.r-sensitive td.first{border-left:3px solid #ffe5b3}
+  tr.r-delete td{background:#22200f} tr.r-delete td.first{border-left:3px solid #fff5cc}
+  tr.r-cross td{background:#201a2c} tr.r-cross td.first{border-left:3px solid #b083f0}
+  tr.r-enrich td{background:#0f2027} tr.r-enrich td.first{border-left:3px solid #58c8f0}
+  tr.r-script td{background:#101f2c} tr.r-script td.first{border-left:3px solid #79c0ff}
+  tr.r-spray td{background:#2a1622} tr.r-spray td.first{border-left:3px solid #f778ba}
+  tr.r-travel td{background:#241016} tr.r-travel td.first{border-left:3px solid #ff7b72}
+  .fl-allow{background:#a8f5a8} .fl-replay{background:#ff8c00} .fl-cross{background:#b083f0}
+  .fl-script{background:#79c0ff} .fl-spray{background:#f778ba} .fl-travel{background:#ff7b72}
+  .scroll{max-height:50vh;overflow:auto;border:1px solid #30363d;border-radius:8px}
+  .fl{display:inline-block;font-size:10px;padding:1px 7px;border-radius:10px;font-weight:700;color:#000}
+  .fl-ioc{background:#ff8a8a}
+  .fl-susp{background:#ffb870}
+  .fl-inwin{background:#ffe27a}
+  /* tab bar */
+  .tabbar{margin:2px 0 10px;white-space:normal}
+  .tab{display:inline-block;background:#161b22;border:1px solid #30363d;border-radius:6px 6px 0 0;padding:6px 11px;margin:0 3px 0 0;cursor:pointer;font-size:12px;vertical-align:bottom}
+  .tab:hover{border-color:#58a6ff}
+  .tab.on{background:#1f6feb;border-color:#1f6feb;color:#fff}
+  .tab.ph{opacity:.7;font-style:italic}
+  .tab .bdg{display:inline-block;margin-left:5px;font-size:10px;padding:0 6px;border-radius:9px;background:#30363d;color:#c9d1d9;font-weight:700}
+  .tab .bdg.ioc{background:#ff8a8a;color:#000}
+  .tab .bdg.susp{background:#ffb870;color:#000}
+  .dl{font-family:Consolas,"Courier New",monospace;font-size:11px;max-height:260px;overflow:auto;background:#0d1117;border:1px solid #30363d;border-radius:6px;padding:6px;margin:4px 0}
+  .dl div{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  #summaryBody{white-space:pre-wrap;font-family:Consolas,monospace;font-size:12px;color:#c9d1d9}
+  #log{white-space:pre-wrap;font-family:Consolas,monospace;font-size:11px;color:#8b949e;max-height:140px;overflow:auto;background:#0d1117;border:1px solid #30363d;border-radius:6px;padding:8px;display:none;margin-top:8px}
+  .hide{display:none}
+  .lnk{cursor:pointer;color:#58a6ff}
+  .lnk:hover{text-decoration:underline}
+  .sep{display:inline-block;width:1px;height:18px;background:#30363d;margin:0 6px;vertical-align:middle}
+  .modal{position:fixed;top:0;left:0;right:0;bottom:0;background:rgba(0,0,0,.66);z-index:1000;overflow:auto}
+  .modal .mcard{max-width:820px;margin:36px auto;background:#161b22;border:1px solid #30363d;border-radius:10px;padding:18px 22px}
+  .modal h2{margin:0 0 6px;font-size:18px;font-weight:600}
+  .modal h3{margin:12px 0 4px;font-size:12px;text-transform:uppercase;letter-spacing:.5px;color:#8b949e}
+  .modal ul{margin:4px 0;padding-left:20px}.modal li{margin:3px 0;font-size:13px}
+  .modal p{font-size:13px;margin:6px 0}
+  .modal code{background:#0d1117;border:1px solid #30363d;border-radius:4px;padding:2px 6px;font-family:Consolas,monospace;font-size:12px}
+  .modal .x{float:right;cursor:pointer;color:#8b949e;font-size:22px;line-height:1}.modal .x:hover{color:#e6edf3}
+  .modal .gh{font-family:Consolas,monospace;font-size:12px}
+</style>
+</head>
+<body>
+<header>
+  <h1>HawkTriage Wrapper <small>&mdash; M365 / Entra BEC triage <span id="appver"></span></small></h1>
+  <span class="pill" id="srcpill">no Hawk folder loaded</span>
+  <span style="float:right">
+    <button class="btn" id="helpBtn" onclick="openHelp()" title="Help, about &amp; GitHub link">Help</button>
+    <button class="btn primary hide" id="selfUpd" onclick="doSelfUpdate()" title="A newer version is available on GitHub">Update</button>
+    <button class="btn" id="fdown" title="Smaller text">A&minus;</button>
+    <button class="btn" id="fup" title="Larger text">A+</button>
+  </span>
+</header>
+
+<div class="wrap" id="content">
+
+  <!-- SETUP PANEL -->
+  <div class="card">
+    <h3>Setup &mdash; point at a Hawk output folder</h3>
+    <label class="fld" title="The Hawk export root: contains a Tenant\ subfolder and (optionally) per-user folders named user@domain.com. Classic T0pCyber Hawk and the Microsoft Hawk MT fork both work.">Hawk output folder</label>
+    <input class="txt wide" id="hawkPath" value="">
+    <button class="btn" id="browseBtn">Browse&hellip;</button>
+    <button class="btn" id="openDirBtn" title="Open the output folder in Explorer">Open output</button>
+    <div style="margin-top:6px">
+      <label class="fld" title="Required before running. Names the output folder _Processed\<label>\HawkTriage next to this app. Guessed from the tenant domain of the first user@ folder, else the first UPN in EntraIDUsers.csv, else the Hawk folder name — overwrite if wrong.">Tenant / case label (required) &mdash; names _Processed\&lt;label&gt;\HawkTriage</label>
+      <input class="txt" id="caseLabel" value="" style="width:210px" placeholder="e.g. contoso.com">
+      &nbsp;<label class="fld" style="display:inline;vertical-align:middle" title="Used to decide which forwarding targets are EXTERNAL. Auto-derived from the Hawk folder; override if needed.">Tenant domain</label>
+      <input class="txt" id="tenantDomain" value="" style="width:150px" placeholder="e.g. contoso.com">
+      &nbsp;<label class="fld" style="display:inline;vertical-align:middle">User scope</label>
+      <select id="userScope" style="min-width:230px"><option value="">(All users &mdash; tenant only)</option></select>
+    </div>
+    <div style="margin-top:6px">
+      <label style="font-size:12px" title="When scoped to one mailbox, also drop tenant-wide rows that don't mention that user (matched on UPN, mailbox short name, directory ObjectId, primary SMTP and display name from EntraIDUsers.csv).">
+        <input type="checkbox" id="scopeFilter"> Also filter tenant logs by selected user</label>
+      <span class="sep"></span>
+      <label class="fld" style="display:inline;vertical-align:middle" title="Incident window (UTC, inclusive). Rows inside the window escalate to in_window / suspicious per each check's heuristics. /from: /to: prefill these.">Window from</label>
+      <input class="txt mono" id="winFrom" placeholder="YYYY-MM-DD" style="width:120px">
+      <span class="muted">&rarr;</span>
+      <input class="txt mono" id="winTo" placeholder="YYYY-MM-DD" style="width:120px">
+    </div>
+    <div style="margin-top:8px">
+      <label class="fld" title="One IOC per line (IPs, usernames, session IDs). Case-insensitive substring match across every cell of a row → flags the row as an IOC hit (red). Auto-merged from the toolkit IOC.txt and any legacy ~/.hawk_triage_iocs.txt at launch.">IOCs (one per line)</label>
+      <textarea id="iocBox" rows="3" style="width:60%;vertical-align:top"></textarea>
+      <span style="display:inline-block;vertical-align:top">
+        <button class="btn" id="iocImport" title="Extract IOCs from a CSV/JSON/text file (IPs, GUIDs, emails; IpAddress/ClientIP/SessionId columns)">Import IOCs from file&hellip;</button><br>
+        <button class="btn" id="iocClear">Clear IOCs</button><br>
+        <button class="btn" id="presetSave" title="Save tenant domain + window + user-filter + IOCs as a named preset">Save Preset&hellip;</button>
+        <button class="btn" id="presetLoad" title="Load a saved preset">Load Preset&hellip;</button>
+      </span>
+      <input type="file" id="iocPick" style="display:none">
+    </div>
+    <label class="fld">Output directory (flagged CSVs + section-10 markdown + runinfo)</label>
+    <input class="txt wide" id="outDir" value="">
+    <div style="margin-top:10px">
+      <button class="btn primary" id="runBtn">Run All Checks</button>
+      <span class="sep"></span>
+      <button class="btn" id="logToggle">Show log</button>
+      <span class="muted" id="status" style="margin-left:8px"></span>
+    </div>
+    <div id="presetRow" class="hide" style="margin-top:8px">
+      <label class="fld">Saved presets &mdash; pick one to load</label>
+      <select id="presetSel" style="min-width:40%"></select>
+      <button class="btn" id="presetLoadSel">Load selected</button>
+    </div>
+    <div id="log"></div>
+  </div>
+
+  <!-- RESULTS -->
+  <div id="results" class="hide">
+    <div class="tabbar" id="tabbar"></div>
+
+    <!-- SUMMARY pane -->
+    <div class="card" id="summaryCard">
+      <h3>Section-10 persistence-check summary
+        <span style="float:right">
+          <button class="btn" id="expCsvBtn" title="Write flagged_<check>_<stamp>.csv per check into the output folder">Export flagged CSVs</button>
+          <button class="btn" id="expMdBtn" title="Write persistence_check_matrix.md (section-10 table) into the output folder">Export section-10 markdown</button>
+        </span>
+      </h3>
+      <div id="summaryBody">Run the checks to see per-check findings here.
+
+Tip: set the tenant domain and incident window first, then click 'Run All Checks'.</div>
+    </div>
+
+    <!-- CHECK pane -->
+    <div class="card hide" id="checkCard">
+      <h3 id="checkTitle">Check</h3>
+      <div class="muted" id="checkPurpose" style="font-size:12px;margin-bottom:6px"></div>
+      <div class="muted" id="checkStatus" style="font-size:11px;margin-bottom:6px"></div>
+      <div class="row" style="margin-bottom:8px">
+        <input class="txt" id="q" placeholder="filter rows in this check&hellip;" style="width:280px">
+        <button class="btn" id="clearBtn">clear</button>
+        <button class="btn" id="copyBtn" title="Copy the flagged rows of this check as TSV for case notes">Copy flagged (TSV)</button>
+        <span class="muted" id="count" style="margin-left:8px"></span>
+      </div>
+      <div class="scroll" id="tblScroll"><table id="tbl"></table></div>
+      <div class="muted" style="font-size:11px;margin-top:6px">All timestamps as exported (UTC for ISO columns). Row shading: <span class="fl fl-ioc">IOC</span> IOC hit &middot; <span class="fl fl-susp">suspicious</span> heuristic &middot; <span class="fl fl-inwin">in&nbsp;window</span> inside the incident window only. Click a row for full detail. Max 2000 rows shown; export writes the full set.</div>
+    </div>
+
+    <!-- ROW DETAIL -->
+    <div class="card hide" id="detailCard">
+      <h3>Row detail <span class="lnk" id="detClose" style="float:right">close &times;</span></h3>
+      <div id="detBody"></div>
+    </div>
+
+    <!-- USER ACTIVITY pane (Phase 2) -->
+    <div class="card hide" id="uaCard">
+      <h3>User Activity
+        <span style="float:right">
+          <button class="btn" id="uaEnrichBtn" title="Look up country/city/ASN for the pivot IPs via ip-api.com (~40/min, cached locally). Not licensed for commercial use.">Enrich IPs (geo)</button>
+          <button class="btn" id="uaPivotIocBtn" title="Merge every pivot IP (Indicators) into the Setup IOC list — turns discovered indicators into flags across every tab">Add pivot IPs &rarr; IOCs</button>
+          <button class="btn" id="uaExpTabBtn" title="Export the current sub-tab to CSV">Export tab CSV</button>
+          <button class="btn" id="uaCopyTabBtn" title="Copy the current sub-tab (columns + up to 500 rows) as TSV for case notes">Copy tab (TSV)</button>
+          <span class="sep"></span>
+          <button class="btn" id="uaIocCsvBtn" title="Export the Indicators pivot as CSV">IOC CSV</button>
+          <button class="btn" id="uaIocJsonlBtn" title="Export the Indicators pivot as JSONL">JSONL</button>
+          <button class="btn" id="uaIocStixBtn" title="Export the Indicators pivot as a STIX 2.1 bundle">STIX</button>
+        </span>
+      </h3>
+      <div style="margin-bottom:6px">
+        <button class="btn primary" id="uaLoadBtn">Load user activity</button>
+        <span class="sep"></span>
+        <input class="txt" id="uaQ" placeholder="filter rows in this sub-tab&hellip;" style="width:260px">
+        <button class="btn" id="uaClearBtn">clear</button>
+        <span class="sep"></span>
+        <button class="btn" id="uaApplyWinBtn" title="Re-filter the already-parsed events to the Window from/to above — no re-parse">Apply window</button>
+        <button class="btn" id="uaResetWinBtn" title="Show every parsed event regardless of window — no re-parse">Reset window</button>
+        <span class="muted" id="uaStatus" style="margin-left:8px">Click "Load user activity" to parse auth / mailbox / rules / admin logs across the Hawk folder.</span>
+      </div>
+      <div class="tabbar" id="uaTabs"></div>
+      <div id="uaTravelBar" class="hide" style="margin:2px 0 8px">
+        <button class="btn primary" id="uaTravelBtn" title="Fetch lat/lon for any un-enriched IPs (ip-api.com, ~1 per 1.6 s), then evaluate per-user consecutive IP pairs for impossible travel. Operator-initiated only — never runs in /auto.">Compute travel</button>
+        <label style="font-size:12px" title="M365 audit logs record Microsoft backend/proxy IPs as actors — they generate constant wild pairs, so they are suppressed unless checked."><input type="checkbox" id="travMsft"> include Microsoft infra</label>
+        &nbsp;<label style="font-size:12px" title="Cloud SWG / corporate VPN multi-exit (e.g. Zscaler) is the #1 enterprise FP: same user, same provider, different exit cities all day. Suppressed unless checked — the replay/AiTM detector owns intra-provider hops."><input type="checkbox" id="travAsn"> include same-ASN pairs</label>
+        <span class="muted" style="font-size:11px;margin-left:8px">ip-api.com free tier &mdash; not licensed for commercial use; lookups are operator-initiated only</span>
+        <div class="muted" id="travAcct" style="font-size:11px;margin-top:4px">Not computed yet &mdash; click "Compute travel".</div>
+      </div>
+      <div id="uaOverview" class="dl hide" style="max-height:52vh;white-space:pre-wrap"></div>
+      <div class="scroll hide" id="uaScroll"><table id="uatbl"></table></div>
+      <div id="uaWatch" class="hide">
+        <label class="fld">IOCs (shared with the Compromise Checks — edit here or in Setup; tag rows RED across every sub-tab)</label>
+        <textarea id="uaIocBox" rows="4" style="width:70%"></textarea>
+        <button class="btn" id="uaIocSave">Apply IOCs</button>
+        <label class="fld" style="margin-top:8px">Allowed IPs (known-good — corporate VPN, MS service, MSP egress; tag rows GREEN and suppress IOC/replay). Persisted to <span class="mono">%USERPROFILE%\.hawk_triage_allowed_ips.txt</span></label>
+        <textarea id="uaAllowBox" rows="4" style="width:70%"></textarea>
+        <button class="btn" id="uaAllowSave">Save Allowed IPs</button>
+      </div>
+      <div class="muted" id="uaFoot" style="font-size:11px;margin-top:6px">Row shading: <span class="fl fl-allow">allowed IP</span> &middot; <span class="fl fl-replay">replay</span> (AitM — same OWA session across &gt;1 IP/OS/browser) &middot; <span class="fl fl-ioc">IOC</span> &middot; <span class="fl fl-spray">spray</span> (failed&rarr;success landing IP) &middot; <span class="fl fl-script">scripted</span> (BAV2ROPC, python, axios, POP/IMAP&hellip;) &middot; <span class="fl fl-travel">TRAVEL</span> (impossible-travel pair, Travel sub-tab) &middot; <span class="fl fl-susp">sensitive</span> op &middot; <span class="fl fl-cross">cross-user</span> (Indicators). Max 2000 rows shown.</div>
+    </div>
+
+    <!-- IOC SWEEP pane (Phase 3) -->
+    <div class="card hide" id="swCard">
+      <h3>IOC Sweep
+        <span style="float:right">
+          <button class="btn" id="swExpFilteredBtn" title="Write only matching rows (+IOC_Hit column) to a mirrored _threat_filtered tree + all_hits.csv">Export filtered</button>
+          <button class="btn" id="swExpFlaggedBtn" title="Write ALL rows with matches tagged in IOC_Hit to a mirrored _threat_filtered tree + all_hits.csv">Export flagged</button>
+        </span>
+      </h3>
+      <div class="muted" style="font-size:12px;margin-bottom:6px">Generic recursive IOC substring sweep over CSV / JSON / TXT — the backstop for anything the structured checks don't cover. Uses the IOC list from Setup (case-insensitive substring across every cell). Excel scanning is intentionally omitted (Hawk output is CSV/JSON).</div>
+      <label class="fld">Scan folder (defaults to the Hawk folder)</label>
+      <input class="txt wide" id="swPath" value="">
+      <button class="btn" id="swBrowse">Browse&hellip;</button>
+      <div style="margin-top:6px">
+        <label style="font-size:12px"><input type="checkbox" id="swCsv" checked> CSV (.csv)</label>
+        &nbsp;<label style="font-size:12px"><input type="checkbox" id="swJson"> JSON / JSONL (.json/.jsonl/.ndjson)</label>
+        &nbsp;<label style="font-size:12px"><input type="checkbox" id="swTxt"> TXT / log (.txt/.log)</label>
+        &nbsp;&nbsp;<label style="font-size:12px"><input type="checkbox" id="swRec" checked> Recursive</label>
+        <span class="sep"></span>
+        <button class="btn primary" id="swScanBtn">Scan</button>
+        <input class="txt" id="swQ" placeholder="filter files&hellip;" style="width:200px">
+        <span class="muted" id="swStatus" style="margin-left:8px">Set the IOC list in Setup, pick file types, then Scan.</span>
+      </div>
+      <div class="scroll hide" id="swScroll" style="margin-top:8px"><table id="swtbl"></table></div>
+      <div class="card hide" id="swDetail" style="margin-top:8px">
+        <h3>File detail <span class="lnk" id="swDetClose" style="float:right">close &times;</span></h3>
+        <div id="swDetBody"></div>
+      </div>
+    </div>
+  </div>
+
+</div>
+
+<script language="JScript">
+"use strict";
+
+var APP_VERSION = "0.5.0";
+var APP_NAME = "HawkTriage";
+var QUERY = "";
+var MAXROWS = 2000;
+var qTimer = null;
+var BUSY = false;
+/* active-grid indirection: the col-resize/freeze machinery drives either the check grid (#tbl)
+   or the User-Activity grid (#uatbl). SUBTAB distinguishes UA sub-tabs for per-tab column widths. */
+var ACTIVE_TBL="tbl", ACTIVE_SCROLL="tblScroll", SUBTAB="", ACTIVE_RENDER=null;
+function gtbl(){ return $(ACTIVE_TBL); }
+function gscroll(){ return $(ACTIVE_SCROLL); }
+
+/* ---------- tiny helpers ---------- */
+function $(id){ return document.getElementById(id); }
+function esc(s){ if(s==null) return ""; s=String(s);
+  return s.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;"); }
+function contains(s,sub){ return String(s).indexOf(sub)>=0; }
+function lc(s){ return String(s==null?"":s).toLowerCase(); }
+function nf(n){ n=String(n); var dot=n.indexOf("."); var dec=""; if(dot>=0){ dec=n.substring(dot); n=n.substring(0,dot); }
+  var r="",c=0; for(var k=n.length-1;k>=0;k--){ r=n.charAt(k)+r; c++; if(c%3===0&&k>0) r=","+r; } return r+dec; }
+function setStatus(msg,cls){ var el=$("status"); el.innerHTML=esc(msg); el.className=cls||"muted"; }
+function appendLog(t){ var el=$("log"); if(el.getAttribute("data-ph")==="1"){ el.innerHTML=""; el.setAttribute("data-ph","0"); }
+  el.style.display="block"; $("logToggle").innerHTML="Hide log"; el.innerHTML+=esc(t)+"\n"; el.scrollTop=el.scrollHeight; }
+function trimStr(s){ return String(s).replace(/^\s+|\s+$/g,""); }
+function baseName(p){ if(!p) return ""; p=String(p); var i=Math.max(p.lastIndexOf("\\"),p.lastIndexOf("/")); return i>=0?p.substring(i+1):p; }
+function showEl(id,vis){ var e=$(id); if(!e) return; var c=e.className.replace(/\s*\bhide\b/g,"");
+  e.className = vis ? c : (c+" hide"); }
+function inArray(arr,v){ for(var i=0;i<arr.length;i++){ if(arr[i]===v) return true; } return false; }
+
+/* ---------- file IO via ActiveX (UTF-8 safe, with network-zone fallback) — VERBATIM family subsystem ---------- */
+var FILE_IO="adodb";
+function zoneNote(){
+  appendLog("NOTE: this app is running from a network location, so Windows zone policy blocks the UTF-8 file reader (ADODB.Stream). Falling back to ANSI file IO — everything works, but non-ASCII characters (accented usernames in paths) may display incorrectly. For full fidelity copy this folder to a LOCAL path (e.g. C:\\Tools\\HawkTriage) and run it from there.");
+}
+function readUtf8(path){
+  if(FILE_IO==="adodb"){
+    try{
+      var st=new ActiveXObject("ADODB.Stream");
+      st.Type=2; st.Charset="utf-8"; st.Open(); st.LoadFromFile(path);
+      var parts=[]; while(!st.EOS){ parts.push(st.ReadText(65536)); } st.Close();
+      return parts.join("");
+    }catch(e){
+      if(!/safety settings|data source/i.test(e.message||"")) throw e;
+      FILE_IO="fso"; zoneNote();
+    }
+  }
+  var fso=new ActiveXObject("Scripting.FileSystemObject");
+  var f=fso.OpenTextFile(path,1,false,0), out=f.ReadAll(); f.Close();
+  if(out.length>=3 && out.charCodeAt(0)===239 && out.charCodeAt(1)===187 && out.charCodeAt(2)===191) out=out.substring(3);
+  return out;
+}
+function writeUtf8(path,text){
+  if(FILE_IO==="adodb"){
+    try{
+      var st=new ActiveXObject("ADODB.Stream");
+      st.Type=2; st.Charset="utf-8"; st.Open(); st.WriteText(text); st.SaveToFile(path,2); st.Close();
+      return;
+    }catch(e){
+      if(!/safety settings|data source/i.test(e.message||"")) throw e;
+      FILE_IO="fso"; zoneNote();
+    }
+  }
+  var fso=new ActiveXObject("Scripting.FileSystemObject");
+  var f=fso.CreateTextFile(path,true,false); f.Write(text); f.Close();
+}
+/* UTF-8 WITHOUT a BOM — for JSON exports (STIX / JSONL) that strict consumers (jq, Python
+   json.load, TAXII) reject when a BOM is present. CSVs keep the BOM (Excel prefers it). */
+function writeUtf8NoBom(path,text){
+  try{
+    var st=new ActiveXObject("ADODB.Stream"); st.Type=2; st.Charset="utf-8"; st.Open(); st.WriteText(text);
+    st.Position=0; st.Type=1; st.Position=3;              // switch to binary, skip the 3-byte BOM
+    var bin=st.Read(); st.Close();
+    var out=new ActiveXObject("ADODB.Stream"); out.Type=1; out.Open(); out.Write(bin); out.SaveToFile(path,2); out.Close();
+    return;
+  }catch(e){
+    // zone-policy fallback: FSO ANSI write (STIX/JSONL are ASCII, so no fidelity loss)
+    var fso=new ActiveXObject("Scripting.FileSystemObject"); var f=fso.CreateTextFile(path,true,false); f.Write(text); f.Close();
+  }
+}
+function uid(){ return new Date().getTime()+""+Math.floor(Math.random()*100000); }
+function batEsc(s){ return String(s).replace(/%/g,"%%"); }
+
+/* Run a batch script, wait, return {rc, log}. show=true → visible console. VERBATIM (used by self-update). */
+function runBat(lines, show){
+  var fso=new ActiveXObject("Scripting.FileSystemObject");
+  var sh=new ActiveXObject("WScript.Shell");
+  var tmp=fso.GetSpecialFolder(2)+"";
+  var stamp=uid();
+  var bat=tmp+"\\hawk_"+stamp+".bat";
+  var logp=tmp+"\\hawk_"+stamp+".log";
+  var f=fso.CreateTextFile(bat,true);
+  f.WriteLine("@echo off");
+  for(var i=0;i<lines.length;i++){ f.WriteLine(lines[i].replace(/__LOG__/g,logp)); }
+  f.Close();
+  var rc=sh.Run('cmd /c ""'+bat+'""', show?1:0, true);
+  var txt="";
+  try{ if(fso.FileExists(logp)) txt=readUtf8(logp); }catch(e){ txt="(could not read log: "+e.message+")"; }
+  try{ fso.DeleteFile(bat); }catch(e2){}
+  try{ if(fso.FileExists(logp)) fso.DeleteFile(logp); }catch(e3){}
+  return { rc:rc, log:txt };
+}
+
+/* ---------- fs helpers (VERBATIM) ---------- */
+function fileExists(p){ try{ return new ActiveXObject("Scripting.FileSystemObject").FileExists(p); }catch(e){ return false; } }
+function folderExists(p){ try{ return new ActiveXObject("Scripting.FileSystemObject").FolderExists(p); }catch(e){ return false; } }
+function parentDir(p){ var i=String(p).lastIndexOf("\\"); return i>=0?p.substring(0,i):p; }
+function htaFolder(){
+  try{ var cl=hawkHta.commandLine+""; var m=cl.match(/"([^"]+\.hta)"/i); if(!m) m=cl.match(/([A-Za-z]:\\[^"]+\.hta)/i);
+    if(m) return parentDir(m[1]); }catch(e){}
+  try{ var p=decodeURIComponent(location.pathname+"").replace(/^\//,"").replace(/\//g,"\\"); return parentDir(p); }catch(e2){}
+  return "";
+}
+function openDir(){ var d=$("outDir").value; if(!d){ setStatus("No output directory set","err"); return; }
+  try{ new ActiveXObject("WScript.Shell").Run('explorer.exe "'+d+'"',1,false); }catch(e){ setStatus("Could not open folder: "+e.message,"err"); } }
+function isNetworkPath(p){
+  try{ if(/^\\\\/.test(p)) return true;
+    var fso=new ActiveXObject("Scripting.FileSystemObject");
+    return fso.GetDrive(fso.GetDriveName(p)).DriveType===3;
+  }catch(e){ return false; }
+}
+
+/* ---------- target label + _Processed output convention (family; hostname block relabeled per spec §1) ---------- */
+var HOST_TOUCHED=false, OUT_TOUCHED=false, DOM_TOUCHED=false;
+function sanitHost(s){ return String(s).replace(/[^A-Za-z0-9._\-]/g,"-").replace(/^[\-.]+|[\-.]+$/g,""); }
+/* Guess the case label + tenant domain from the Hawk folder: (1) domain of the first user@ folder,
+   (2) domain of the first UPN in Tenant\EntraIDUsers.csv, (3) the Hawk folder name. */
+function domainFromUsersCsv(hawkRoot){
+  try{
+    var p=hawkRoot+"\\Tenant\\EntraIDUsers.csv";
+    if(!fileExists(p)) return "";
+    var ds=loadCsv(p);
+    for(var i=0;i<ds.rows.length;i++){ var upn=ds.rows[i]["UserPrincipalName"]||"";
+      var at=String(upn).indexOf("@"); if(at>0) return lc(upn.substring(at+1)); }
+  }catch(e){}
+  return "";
+}
+function guessDomain(hawkRoot){
+  var users=findHawkUsers(hawkRoot);
+  if(users.length){ var at=users[0].indexOf("@"); if(at>0) return lc(users[0].substring(at+1)); }
+  var d=domainFromUsersCsv(hawkRoot); if(d) return d;
+  return "";
+}
+function guessLabel(hawkRoot){
+  var d=guessDomain(hawkRoot); if(d) return sanitHost(d);
+  if(hawkRoot) return sanitHost(baseName(hawkRoot));
+  return "";
+}
+function defaultOutDir(){
+  var h=sanitHost($("caseLabel").value); if(!h) return "";
+  var base=htaFolder(); if(!base){ try{ base=new ActiveXObject("Scripting.FileSystemObject").GetSpecialFolder(2)+""; }catch(e){ return ""; } }
+  return base+"\\_Processed\\"+h+"\\"+APP_NAME;
+}
+function syncOutDir(){ if(OUT_TOUCHED) return; var d=defaultOutDir(); if(d) $("outDir").value=d; }
+function labelGuessFrom(hawkRoot){
+  if(!HOST_TOUCHED || !trimStr($("caseLabel").value)){ var g=guessLabel(hawkRoot); if(g) $("caseLabel").value=g; }
+  if(!DOM_TOUCHED || !trimStr($("tenantDomain").value)){ var d=guessDomain(hawkRoot); if(d) $("tenantDomain").value=d; }
+  syncOutDir();
+}
+function requireLabel(){
+  var h=sanitHost($("caseLabel").value);
+  if(!h){ setStatus("Tenant / case label is required — it names the output folder _Processed\\<label>\\"+APP_NAME+". Type it, then run again.","err");
+    try{ $("caseLabel").focus(); }catch(e){} return ""; }
+  if(!trimStr($("outDir").value)) syncOutDir();
+  return h;
+}
+
+/* ---------- shared toolkit IOC list (family, 2026-07-06) + legacy ~/.hawk_triage_iocs.txt ---------- */
+function loadToolkitIoc(){
+  try{
+    var add=[], i, seen={};
+    var base=htaFolder();
+    var files=[];
+    if(base) files.push(base+"\\IOC.txt");
+    try{ var home=new ActiveXObject("WScript.Shell").ExpandEnvironmentStrings("%USERPROFILE%")+""; if(home && home.charAt(0)!=="%") files.push(home+"\\.hawk_triage_iocs.txt"); }catch(eh){}
+    for(var fi=0;fi<files.length;fi++){ var p=files[fi]; if(!fileExists(p)) continue;
+      var parts=String(readUtf8(p)).split(/\r?\n/);
+      for(i=0;i<parts.length;i++){ var s=trimStr(parts[i]); if(s && s.charAt(0)!=="#" && !seen[lc(s)]){ seen[lc(s)]=1; add.push(s); } }
+    }
+    if(!add.length) return;
+    var cur=$("iocBox").value, curL={}, cp=String(cur).split(/[\r\n,;]+/);
+    for(i=0;i<cp.length;i++){ var c=trimStr(cp[i]).toLowerCase(); if(c) curL[c]=1; }
+    var fresh=[]; for(i=0;i<add.length;i++){ if(!curL[lc(add[i])]) fresh.push(add[i]); }
+    if(!fresh.length) return;
+    $("iocBox").value=(trimStr(cur)?(cur.replace(/\s+$/,"")+"\r\n"):"")+fresh.join("\r\n");
+    appendLog("Toolkit IOC list: merged "+fresh.length+" term(s).");
+  }catch(e){}
+}
+
+/* ---------- run provenance (family) ---------- */
+function writeRunInfo(outdir, input, producedFiles){
+  try{
+    var p=String(outdir).replace(/[\\\/]+$/,"")+"\\runinfo.json";
+    var arr=[];
+    try{ if(fileExists(p)){ var old=JSON.parse(readUtf8(p)); if(old && old.length!=null) arr=old; } }catch(e0){}
+    var d=new Date(); function p2(x){ return (x<10?"0":"")+x; }
+    var iso=d.getFullYear()+"-"+p2(d.getMonth()+1)+"-"+p2(d.getDate())+"T"+p2(d.getHours())+":"+p2(d.getMinutes())+":"+p2(d.getSeconds());
+    var names=[]; for(var i=0;i<producedFiles.length && i<50;i++) names.push(producedFiles[i]);
+    var ent={app:APP_NAME, appVersion:APP_VERSION, host:sanitHost($("caseLabel").value),
+              input:String(input||""), finishedUtc:iso, files:names};
+    if(CASE_FROM) ent.winFrom=CASE_FROM; if(CASE_TO) ent.winTo=CASE_TO;
+    arr.push(ent);
+    writeUtf8(p, JSON.stringify(arr,null,2));
+    RUNINFO_LAST={path:p, iso:iso};
+  }catch(e){}
+}
+var RUNINFO_LAST=null;
+function patchRunInfoSummary(summary){
+  try{
+    if(!RUNINFO_LAST || !summary) return;
+    var arr=JSON.parse(readUtf8(RUNINFO_LAST.path));
+    if(!arr || arr.length==null) return;
+    for(var i=arr.length-1;i>=0;i--){ var e=arr[i];
+      if(e && e.app===APP_NAME && e.finishedUtc===RUNINFO_LAST.iso){ e.summary=summary; break; } }
+    writeUtf8(RUNINFO_LAST.path, JSON.stringify(arr,null,2));
+  }catch(e){}
+}
+function buildRunSummary(){
+  /* headline triage numbers: entries=rows reviewed across all checks, flagged=suspicious+ioc,
+     maxScore (3 if any IOC, 2 if any suspicious, 1 if any in_window, else 0), top nonzero checks. */
+  try{
+    var entries=0, flagged=0, maxScore=0, top=[], anyIoc=false, anySusp=false, anyWin=false;
+    var scored=[];
+    for(var ci=0;ci<CHECKS.length;ci++){ var st=CHK[CHECKS[ci].key]; if(!st) continue;
+      entries+=st.nTotal; var f=st.nSusp; flagged+=f;
+      if(st.nIoc>0) anyIoc=true; if(st.nSusp>0) anySusp=true; if(st.nWindow>0) anyWin=true;
+      if(f>0) scored.push({t:CHECKS[ci].title, n:f, sev:(st.nIoc>0?3:2)});
+    }
+    maxScore = anyIoc?3:(anySusp?2:(anyWin?1:0));
+    scored.sort(function(a,b){ return (b.sev-a.sev)||(b.n-a.n); });
+    for(var i=0;i<scored.length && top.length<5;i++) top.push(scored[i].t+" ("+scored[i].n+")");
+    return {entries:entries, flagged:flagged, maxScore:maxScore, top:top};
+  }catch(e){ return null; }
+}
+
+/* =========================================================================================
+   RFC-4180 CSV PARSER (spec §2.2 — the critical piece). Single-pass state machine: handles
+   quoted fields with embedded commas, CRLF/LF inside quotes, and "" escapes. UTF-8 BOM stripped
+   by readUtf8. Ground-truthed against _sample_hawk\...\Entra_Sign_In_Log.csv (JSON-in-cell).
+   Phase-1 tenant CSVs are small; a size guard (§6) warns before parsing very large trees.
+   Chunk-across-ticks parsing is deferred to Phase 2 (when large UAL exports appear) — noted in
+   BUILD-NOTES; this scanner is O(n) simple ops and parses multi-MB inputs sub-second.
+   ========================================================================================= */
+function parseCsvText(text){
+  var rows=[], row=[], field="", i=0, n=text.length, q=false;
+  if(n && text.charCodeAt(0)===0xFEFF){ i=1; }
+  while(i<n){
+    var c=text.charAt(i);
+    if(q){
+      if(c==='"'){
+        if(text.charAt(i+1)==='"'){ field+='"'; i+=2; continue; }
+        q=false; i++; continue;
+      }
+      field+=c; i++; continue;
+    }
+    if(c==='"'){ q=true; i++; continue; }
+    if(c===','){ row.push(field); field=""; i++; continue; }
+    if(c==='\r'){ i++; continue; }
+    if(c==='\n'){ row.push(field); rows.push(row); row=[]; field=""; i++; continue; }
+    field+=c; i++;
+  }
+  // flush last field/row (file may not end in newline)
+  if(field!=="" || row.length){ row.push(field); rows.push(row); }
+  return rows;
+}
+/* Load a CSV into {fieldnames:[], rows:[{col:val}]}. Missing cells → "". */
+function loadCsv(path){
+  var text=readUtf8(path);
+  var raw=parseCsvText(text);
+  if(!raw.length) return {fieldnames:[], rows:[]};
+  var head=raw[0], fields=[];
+  for(var h=0;h<head.length;h++){ fields.push(trimStr(head[h])); }
+  var out=[];
+  for(var r=1;r<raw.length;r++){
+    var rw=raw[r];
+    if(rw.length===1 && rw[0]==="") continue;   // blank line
+    var o={};
+    for(var c=0;c<fields.length;c++){ var key=fields[c]; if(key==null||key==="") continue;
+      o[key] = (c<rw.length && rw[c]!=null) ? rw[c] : ""; }
+    out.push(o);
+  }
+  return {fieldnames:fields, rows:out};
+}
+
+/* ---------- date parsing (ported from the tenant tool's parse_date + DATE_PATTERNS) ---------- */
+function parseDate(value){
+  if(value==null) return null;
+  var v=trimStr(String(value)); v=v.replace(/^"+|"+$/g,""); v=trimStr(v);
+  if(!v) return null;
+  var m;
+  // ISO with time
+  m=v.match(/^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2}):(\d{2})/);
+  if(m) return Date.UTC(+m[1], +m[2]-1, +m[3], +m[4], +m[5], +m[6]);
+  // ISO date only
+  m=v.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if(m) return Date.UTC(+m[1], +m[2]-1, +m[3], 0, 0, 0);
+  // US 12-hour with AM/PM
+  m=v.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})\s+(\d{1,2}):(\d{2}):(\d{2})\s*([AaPp][Mm])$/);
+  if(m){ var hh=+m[4]; if(hh>=1 && hh<=12){ var pm=/p/i.test(m[7]); if(pm && hh!==12) hh+=12; if(!pm && hh===12) hh=0;
+    return Date.UTC(+m[3], +m[1]-1, +m[2], hh, +m[5], +m[6]); } return null; }
+  // US 24-hour, no AM/PM
+  m=v.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})\s+(\d{2}):(\d{2}):(\d{2})$/);
+  if(m){ var h24=+m[4]; if(h24<24) return Date.UTC(+m[3], +m[1]-1, +m[2], h24, +m[5], +m[6]); return null; }
+  // US date only
+  m=v.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+  if(m) return Date.UTC(+m[3], +m[1]-1, +m[2], 0, 0, 0);
+  return null;
+}
+
+/* ======================= COMPROMISE-CHECK ENGINE (ported from the tenant tool) ================= */
+var DATE_COLUMN_CANDIDATES = ["CreationDate","CreationTime","ActivityDateTime","WhenChangedUTC",
+  "LastPasswordChangeDateTime","TimeGenerated","TimeStamp"];
+var INBOX_RULE_OPS = {"New-InboxRule":1,"Set-InboxRule":1,"Enable-InboxRule":1,"Disable-InboxRule":1,"Remove-InboxRule":1};
+var PERMISSION_OPS = {"Add-MailboxPermission":1,"Add-RecipientPermission":1,"Add-MailboxFolderPermission":1};
+var RBAC_OPS = {"New-RoleGroup":1,"Update-RoleGroupMember":1,"Add-RoleGroupMember":1,"Remove-RoleGroupMember":1,"Add-MemberToGroup":1,"Add member to role":1};
+var MFA_OPS = {"Update user":1,"User registered security info":1,"Update StrongAuthenticationMethod":1,
+  "User changed default security info method":1,"Reset user password":1,"Change user password":1,
+  "Add registered owner to device":1,"Update authentication phone factor":1};
+var EDISCOVERY_OPS = {"SearchCreated":1,"SearchExported":1,"CaseAdded":1,"CaseHoldCreated":1,"ComplianceSearchExportDownloaded":1};
+var DEFAULT_PUBLIC_DOMAINS = {"gmail.com":1,"googlemail.com":1,"outlook.com":1,"hotmail.com":1,"live.com":1,
+  "yahoo.com":1,"icloud.com":1,"me.com":1,"mac.com":1,"aol.com":1,"protonmail.com":1,"proton.me":1,
+  "yandex.com":1,"mail.ru":1,"msn.com":1,"comcast.net":1};
+var IOC_COLUMN_HINTS = {"ipaddress":1,"ip":1,"ipaddressorlocation":1,"clientip":1,"clientipaddress":1,
+  "sourceip":1,"sourceip ":1,"sessionid":1,"correlationid":1,"uniquetokenidentifier":1};
+
+function getA(row,name){ var v=row[name]; return (v==null)?"":v; }
+function firstOp(row){ return getA(row,"Operation")||getA(row,"Operations")||""; }
+function domainOf(email){ if(!email) return ""; var m=String(email).match(/@([A-Za-z0-9.\-_]+)/); return m?lc(m[1]):""; }
+function iocHit(row, ctx){
+  if(!ctx.iocs.length) return "";
+  var parts=[]; for(var k in row){ if(row.hasOwnProperty(k)){ var v=row[k]; if(v) parts.push(String(v)); } }
+  var blob=lc(parts.join(" | "));
+  for(var i=0;i<ctx.iocs.length;i++){ var t=ctx.iocs[i]; if(t && blob.indexOf(t)>=0) return t; }
+  return "";
+}
+function rowDate(row){
+  for(var i=0;i<DATE_COLUMN_CANDIDATES.length;i++){ var col=DATE_COLUMN_CANDIDATES[i];
+    if(col in row && row[col]){ var d=parseDate(row[col]); if(d!=null) return d; } }
+  return null;
+}
+function inWindow(row, ctx){
+  var d=rowDate(row); if(d==null) return false;
+  if(ctx.date_from!=null && d<ctx.date_from) return false;
+  if(ctx.date_to!=null && d>ctx.date_to) return false;
+  return true;
+}
+function combine(reasons){ var out=[]; for(var i=0;i<reasons.length;i++){ if(reasons[i]) out.push(reasons[i]); } return out.join(" | "); }
+function parseAuditParams(row){ var audit=getA(row,"AuditData"); if(!audit) return null;
+  try{ return JSON.parse(audit); }catch(e){ return null; } }
+
+function flag_inbox_rules(row, ctx){
+  var reasons=[], flag="";
+  var ioc=iocHit(row,ctx); if(ioc){ flag="ioc"; reasons.push("IOC match: "+ioc); }
+  var op=firstOp(row);
+  var forwardTo=getA(row,"Param_ForwardTo")||getA(row,"Param_RedirectTo")||getA(row,"Param_ForwardAsAttachmentTo")||"";
+  if(!forwardTo){ var audit=getA(row,"AuditData");
+    if(audit && (contains(audit,"ForwardTo")||contains(audit,"RedirectTo"))){ var data=parseAuditParams(row);
+      if(data && data.Parameters){ for(var pi=0;pi<data.Parameters.length;pi++){ var pn=data.Parameters[pi].Name;
+        if(pn==="ForwardTo"||pn==="RedirectTo"||pn==="ForwardAsAttachmentTo"){ forwardTo=data.Parameters[pi].Value||""; break; } } } } }
+  if(forwardTo){ var ext=[], addrs=String(forwardTo).split(/[;,]/);
+    for(var a=0;a<addrs.length;a++){ var dd=domainOf(addrs[a]); if(dd && dd!==lc(ctx.tenant_domain)) ext.push(dd); }
+    if(ext.length){ flag="suspicious"; reasons.push("External forward target(s): "+ext.join(", "));
+      var pub=false; for(var e=0;e<ext.length;e++){ if(DEFAULT_PUBLIC_DOMAINS[ext[e]]) pub=true; }
+      if(pub) reasons.push("Target is a public webmail provider"); } }
+  if(INBOX_RULE_OPS[op] && inWindow(row,ctx)){ if(flag!=="suspicious" && flag!=="ioc") flag="in_window"; reasons.push(op+" in date window"); }
+  return [flag, combine(reasons)];
+}
+function flag_forwarding(row, ctx){
+  var reasons=[], flag="";
+  var ioc=iocHit(row,ctx); if(ioc){ flag="ioc"; reasons.push("IOC match: "+ioc); }
+  var smtp=getA(row,"ForwardingSmtpAddress")||getA(row,"Param_ForwardingSmtpAddress")||"";
+  var addr=getA(row,"ForwardingAddress")||getA(row,"Param_ForwardingAddress")||"";
+  if(!smtp && !addr){ var audit=getA(row,"AuditData");
+    if(audit && contains(audit,"Forwarding")){ var data=parseAuditParams(row);
+      if(data && data.Parameters){ for(var pi=0;pi<data.Parameters.length;pi++){ var pn=data.Parameters[pi].Name;
+        if(pn==="ForwardingSmtpAddress") smtp=data.Parameters[pi].Value||smtp;
+        else if(pn==="ForwardingAddress") addr=data.Parameters[pi].Value||addr; } } } }
+  var targets=[], raws=[smtp,addr];
+  for(var ri=0;ri<raws.length;ri++){ var chunks=String(raws[ri]||"").split(/[;,]/);
+    for(var ci=0;ci<chunks.length;ci++){ var d=domainOf(chunks[ci]); if(d) targets.push(d); } }
+  var tenant=lc(ctx.tenant_domain||"");
+  var ext=[]; for(var ti=0;ti<targets.length;ti++){ if(tenant && targets[ti]!==tenant) ext.push(targets[ti]); }
+  if(ext.length){ flag="suspicious"; reasons.push("External forwarding target(s): "+ext.join(", "));
+    var pub=false; for(var pe=0;pe<ext.length;pe++){ if(DEFAULT_PUBLIC_DOMAINS[ext[pe]]) pub=true; }
+    if(pub) reasons.push("Target is a public webmail provider"); }
+  else if(targets.length && !tenant){ if(!flag) flag="in_window"; reasons.push("Forwarding configured to: "+targets.join(", ")); }
+  var op=firstOp(row);
+  if(op==="Set-Mailbox" && inWindow(row,ctx)){ if(flag!=="suspicious"){ if(!flag) flag="in_window"; } reasons.push("Set-Mailbox forwarding change in date window"); }
+  return [flag, combine(reasons)];
+}
+function flag_permissions(row, ctx){
+  var reasons=[], flag="";
+  var ioc=iocHit(row,ctx); if(ioc){ flag="ioc"; reasons.push("IOC match: "+ioc); }
+  var op=firstOp(row);
+  if(PERMISSION_OPS[op]){
+    var userParam=lc(getA(row,"Param_User")); var access=lc(getA(row,"Param_AccessRights"));
+    if(!userParam){ var data=parseAuditParams(row);
+      if(data && data.Parameters){ for(var pi=0;pi<data.Parameters.length;pi++){ var pn=data.Parameters[pi].Name;
+        if(pn==="User") userParam=lc(data.Parameters[pi].Value||"");
+        else if(pn==="AccessRights") access=lc(data.Parameters[pi].Value||""); } } }
+    var sysTokens=["nt authority","nt service","discovery management","exchange servers","organization management","msexchange","exchangelegacyinterop"];
+    var isSystem=(!userParam); if(!isSystem){ for(var s=0;s<sysTokens.length;s++){ if(userParam.indexOf(sysTokens[s])>=0){ isSystem=true; break; } } }
+    if(!isSystem && inWindow(row,ctx)){ flag="suspicious"; reasons.push(op+" ("+access+") granted to '"+userParam+"' in date window"); }
+    else if(!isSystem){ if(!flag) flag="in_window"; reasons.push(op+" granted to '"+userParam+"' (review)"); }
+    else if(inWindow(row,ctx)){ if(!flag) flag="in_window"; reasons.push(op+" (system-generated) in window"); }
+  }
+  return [flag, combine(reasons)];
+}
+function flag_consent(row, ctx){
+  var reasons=[], flag="";
+  var ioc=iocHit(row,ctx); if(ioc){ flag="ioc"; reasons.push("IOC match: "+ioc); }
+  var risk=lc(getA(row,"ConsentGrantRiskCategory"));
+  if(risk && risk.indexOf("high")>=0){ if(!flag) flag="in_window"; reasons.push("Risk category: "+getA(row,"ConsentGrantRiskCategory")); }
+  else if(risk && risk.indexOf("broad")>=0){ reasons.push("Risk category: "+getA(row,"ConsentGrantRiskCategory")); }
+  var activity=lc(getA(row,"ActivityDisplayName"));
+  if(activity.indexOf("consent")>=0){
+    if(inWindow(row,ctx)){ flag="suspicious"; reasons.push(getA(row,"ActivityDisplayName")+" in date window"); }
+    else { if(!flag) flag="in_window"; reasons.push(getA(row,"ActivityDisplayName")+" (outside window)"); }
+  }
+  return [flag, combine(reasons)];
+}
+function flag_user_changes(row, ctx){
+  var reasons=[], flag="";
+  var ioc=iocHit(row,ctx); if(ioc){ flag="ioc"; reasons.push("IOC match: "+ioc); }
+  var op=getA(row,"Operation")||getA(row,"Operations")||getA(row,"ActivityDisplayName")||"";
+  var opL=lc(op);
+  var mfaKeys=["register","strongauthentication","security info","authenticator","mfa","authentication phone","authentication method","device"];
+  var isMfa=false; for(var m=0;m<mfaKeys.length;m++){ if(opL.indexOf(mfaKeys[m])>=0){ isMfa=true; break; } }
+  if(MFA_OPS[op] || isMfa){
+    if(inWindow(row,ctx)){ flag="suspicious"; reasons.push(op+" in incident window"); }
+    else { if(!flag) flag="in_window"; reasons.push(op+" (review timing)"); }
+  } else if(inWindow(row,ctx)){ if(!flag) flag="in_window"; reasons.push(op+" in incident window"); }
+  return [flag, combine(reasons)];
+}
+function flag_passwords(row, ctx){
+  var reasons=[], flag="";
+  var ioc=iocHit(row,ctx); if(ioc){ flag="ioc"; reasons.push("IOC match: "+ioc); }
+  var pwd=getA(row,"LastPasswordChangeDateTime");
+  var d=pwd?parseDate(pwd):null;
+  if(d!=null){ if((ctx.date_from==null || d>=ctx.date_from) && (ctx.date_to==null || d<=ctx.date_to)){
+    flag="suspicious"; reasons.push("Password change on "+pwd+" (in window)"); } }
+  return [flag, combine(reasons)];
+}
+function flag_rbac(row, ctx){
+  var reasons=[], flag="";
+  var ioc=iocHit(row,ctx); if(ioc){ flag="ioc"; reasons.push("IOC match: "+ioc); }
+  var op=firstOp(row);
+  if(RBAC_OPS[op] || lc(op).indexOf("role")>=0){
+    if(inWindow(row,ctx)){ flag="suspicious"; reasons.push(op+" in incident window"); }
+    else { if(!flag) flag="in_window"; reasons.push(op+" (review)"); }
+  }
+  return [flag, combine(reasons)];
+}
+function flag_ediscovery(row, ctx){
+  var reasons=[], flag="";
+  var ioc=iocHit(row,ctx); if(ioc){ flag="ioc"; reasons.push("IOC match: "+ioc); }
+  var op=firstOp(row); var opL=lc(op);
+  var edKeys=["searchcreated","searchexport","casehold","caseadded"];
+  var isEd=false; for(var k=0;k<edKeys.length;k++){ if(opL.indexOf(edKeys[k])>=0){ isEd=true; break; } }
+  if(EDISCOVERY_OPS[op] || isEd){
+    if(inWindow(row,ctx)){ flag="suspicious"; reasons.push(op+" in incident window"); }
+    else { if(!flag) flag="in_window"; reasons.push(op+" (review)"); }
+  } else if(inWindow(row,ctx)){ if(!flag) flag="in_window"; reasons.push(op+" in incident window"); }
+  return [flag, combine(reasons)];
+}
+
+/* CheckFile: {rel, scope, desc, keep} ; Check: {key,title,label,purpose,files[],flag} */
+function CF(rel, scope, desc, keep){ return {rel:rel, scope:scope||"tenant", desc:desc||"", keep:keep||null}; }
+function keepConsent(r){ return lc(getA(r,"ActivityDisplayName")).indexOf("consent")>=0; }
+
+var CHECKS = [
+  {key:"inbox_rules", title:"Inbox Rules", label:"Malicious inbox rule",
+   purpose:"Detect inbox rules created by an attacker to auto-forward, delete, mark-as-read or move incoming messages (classic BEC persistence). Reviews Hawk's tenant-wide rule audit exports.",
+   files:[CF("Tenant/Admin_Inbox_Rules_Creation.csv"),CF("Tenant/Admin_Inbox_Rules_Modification.csv"),CF("Tenant/Admin_Inbox_Rules_Removal.csv"),
+          CF("Tenant/Simple_Admin_Inbox_Rules_Creation.csv"),CF("Tenant/Simple_Admin_Inbox_Rules_Modification.csv"),CF("Tenant/Simple_Admin_Inbox_Rules_Removal.csv"),
+          CF("Tenant/_Investigate_Admin_Inbox_Rules_Creation.csv"),CF("Tenant/_Investigate_Admin_Inbox_Rules_Modification.csv")],
+   flag:flag_inbox_rules},
+  {key:"forwarding", title:"Mailbox Forwarding", label:"Mailbox forwarding (attacker)",
+   purpose:"Detect attacker-attributable mailbox forwarding (ForwardingSmtpAddress / ForwardingAddress) set via Set-Mailbox, plus pre-existing forwarders to external domains from Hawk's forwarding-report sweep.",
+   files:[CF("Tenant/Forwarding_Changes.csv"),CF("Tenant/Simple_Forwarding_Changes.csv"),
+          CF("Tenant/User_ForwardingReport.csv","tenant","Snapshot of every mailbox currently forwarding"),
+          CF("ForwardingReport_{user}.csv","user"),CF("_Investigate_Users_WithForwarding_{user}.csv","user")],
+   flag:flag_forwarding},
+  {key:"permissions", title:"Mailbox Permissions", label:"Mailbox permission additions",
+   purpose:"Detect Add-MailboxPermission / Add-RecipientPermission events granting FullAccess, SendAs, or Send-on-Behalf — a common attacker persistence mechanism after mailbox compromise.",
+   files:[CF("Tenant/Mailbox_Permission_Change.csv"),CF("Tenant/Simple_Mailbox_Permission_Change.csv"),CF("Tenant/_Investigate_Mailbox_Permission_Change.csv")],
+   flag:flag_permissions},
+  {key:"consent", title:"OAuth Consent Grants", label:"OAuth consent grants by attacker",
+   purpose:"Surface third-party application consents. Two sources merge: the Consent_Grants.csv snapshot (risk-categorised grants flagged for review) and 'Consent to application' rows from EntraIDAuditLogs.csv (with ActivityDateTime — the date window applies).",
+   files:[CF("Tenant/Consent_Grants.csv"),CF("Tenant/_Investigate_Consent_Grants.csv"),
+          CF("Tenant/EntraIDAuditLogs.csv","tenant","Per-event consent-grant audit entries (with date)",keepConsent)],
+   flag:flag_consent},
+  {key:"mfa", title:"MFA / User Changes", label:"MFA / authenticator enrollment",
+   purpose:"Detect MFA factor / authenticator registrations and other directory-side user changes (the attacker registering their own factor). Reviews Entra audit + per-user User_Changes exports.",
+   files:[CF("Tenant/EntraIDAuditLogs.csv"),CF("User_Changes_{user}.csv","user"),CF("Simple_User_Changes_{user}.csv","user")],
+   flag:flag_user_changes},
+  {key:"passwords", title:"Password Changes", label:"Password / credential change",
+   purpose:"Show LastPasswordChangeDateTime for every directory user and flag any change inside the incident window. Helps confirm whether a documented IR-triggered reset actually occurred.",
+   files:[CF("Tenant/EntraIDUsers.csv")],
+   flag:flag_passwords},
+  {key:"rbac", title:"RBAC / Role Changes", label:"RBAC / role changes",
+   purpose:"Detect new role groups, role-group member additions and other privilege escalations performed during or after the incident.",
+   files:[CF("Tenant/RBAC_Changes.csv"),CF("Tenant/Simple_RBAC_Changes.csv")],
+   flag:flag_rbac},
+  {key:"ediscovery", title:"eDiscovery Activity", label:"eDiscovery activity",
+   purpose:"Detect eDiscovery case creation, content searches, search exports and custom-role assignments. Attacker abuse of eDiscovery is uncommon but high-impact.",
+   files:[CF("Tenant/eDiscoveryLogs.csv"),CF("Tenant/Simple_eDiscoveryLogs.csv"),CF("Tenant/CustomEDiscoveryRoles.csv"),CF("Tenant/EDiscoveryRoles.csv")],
+   flag:flag_ediscovery}
+];
+var FLAG_SEVERITY = {"":0,"in_window":1,"suspicious":2,"ioc":3};
+
+/* ---------- Hawk folder discovery ---------- */
+function findHawkUsers(hawkRoot){
+  var out=[];
+  try{ var fso=new ActiveXObject("Scripting.FileSystemObject");
+    if(!fso.FolderExists(hawkRoot)) return out;
+    var e=new Enumerator(fso.GetFolder(hawkRoot).SubFolders);
+    for(; !e.atEnd(); e.moveNext()){ var nm=e.item().Name+""; if(nm.indexOf("@")>=0) out.push(lc(nm)); }
+  }catch(err){}
+  out.sort(); return out;
+}
+function resolveFiles(check, hawkRoot, user){
+  var out=[], fso=new ActiveXObject("Scripting.FileSystemObject");
+  for(var i=0;i<check.files.length;i++){ var cf=check.files[i], cand;
+    if(cf.scope==="user"){ if(!user) continue;
+      var shortu=user.split("@")[0];
+      cand=hawkRoot+"\\"+user+"\\"+cf.rel.replace(/\{user\}/g,shortu).replace(/\//g,"\\");
+    } else { cand=hawkRoot+"\\"+cf.rel.replace(/\//g,"\\"); }
+    if(fso.FileExists(cand)) out.push({cf:cf, path:cand});
+  }
+  return out;
+}
+function dedupeKey(row){
+  var kid=getA(row,"Id")||getA(row,"Identity");
+  if(kid) return "id"+kid;
+  var comp=[ getA(row,"CreationDate")||getA(row,"CreationTime")||getA(row,"WhenChangedUTC")||getA(row,"ActivityDateTime"),
+             getA(row,"Operation")||getA(row,"Operations"),
+             getA(row,"UserId")||getA(row,"UserIds")||getA(row,"UserPrincipalName"),
+             getA(row,"ObjectId"),
+             getA(row,"ForwardingSmtpAddress")||getA(row,"Param_ForwardingSmtpAddress") ];
+  var any=false; for(var i=0;i<comp.length;i++){ if(comp[i]){ any=true; break; } }
+  if(any) return "c"+comp.join("");
+  var keys=[]; for(var k in row){ if(row.hasOwnProperty(k)) keys.push(k+"="+row[k]); }
+  keys.sort(); return "h"+keys.join("");
+}
+function lookupUserIds(hawkRoot, upn){
+  var extras={};
+  if(!upn) return extras;
+  var p=hawkRoot+"\\Tenant\\EntraIDUsers.csv";
+  if(!fileExists(p)) return extras;
+  try{ var ds=loadCsv(p);
+    for(var i=0;i<ds.rows.length;i++){ var r=ds.rows[i];
+      if(lc(getA(r,"UserPrincipalName"))===lc(upn)){
+        var cols=["Id","Mail","DisplayName","UserPrincipalName"];
+        for(var c=0;c<cols.length;c++){ var v=getA(r,cols[c]); if(v) extras[lc(v)]=1; } break; } }
+  }catch(e){}
+  return extras;
+}
+function rowMentionsUser(row, upn, extras){
+  var needles={};
+  if(upn){ needles[lc(upn)]=1; needles[lc(upn.split("@")[0])]=1; }
+  for(var k in extras){ if(extras.hasOwnProperty(k)) needles[k]=1; }
+  var any=false; for(var nk in needles){ if(needles.hasOwnProperty(nk)){ any=true; break; } }
+  if(!any) return true;
+  for(var col in row){ if(!row.hasOwnProperty(col)) continue; var v=row[col]; if(!v) continue; var s=lc(v);
+    for(var n in needles){ if(needles.hasOwnProperty(n) && s.indexOf(n)>=0) return true; } }
+  return false;
+}
+
+/* ---------- IOC extraction (Import IOCs from file…) ---------- */
+var IPV4_RE=/(?:(?:25[0-5]|2[0-4][0-9]|1?[0-9]{1,2})\.){3}(?:25[0-5]|2[0-4][0-9]|1?[0-9]{1,2})/g;
+var IPV6_RE=/(?:[0-9a-fA-F]{1,4}:){2,7}[0-9a-fA-F]{1,4}/g;
+var GUID_RE=/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/g;
+var EMAIL_RE=/[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}/g;
+function extractIocsFromText(text){
+  var set={}, m;
+  IPV4_RE.lastIndex=0; while((m=IPV4_RE.exec(text))){ set[m[0]]=1; }
+  IPV6_RE.lastIndex=0; while((m=IPV6_RE.exec(text))){ if((m[0].split(":").length-1)>=2) set[m[0]]=1; }
+  GUID_RE.lastIndex=0; while((m=GUID_RE.exec(text))){ set[m[0]]=1; }
+  EMAIL_RE.lastIndex=0; while((m=EMAIL_RE.exec(text))){ set[m[0]]=1; }
+  var out=[]; for(var k in set){ if(set.hasOwnProperty(k)) out.push(k); } return out;
+}
+function extractIocsFromCsv(path){
+  try{ var ds=loadCsv(path); if(!ds.fieldnames.length) return [];
+    var iocCols=[]; for(var i=0;i<ds.fieldnames.length;i++){ var f=ds.fieldnames[i];
+      var norm=lc(f).replace(/_/g,"").replace(/ /g,""); if(IOC_COLUMN_HINTS[norm]) iocCols.push(f); }
+    if(!iocCols.length) return extractIocsFromText(readUtf8(path));
+    var set={};
+    for(var r=0;r<ds.rows.length;r++){ for(var c=0;c<iocCols.length;c++){ var v=getA(ds.rows[r],iocCols[c]);
+      var chunks=String(v).split(/[,;]\s*/);
+      for(var k=0;k<chunks.length;k++){ var chunk=chunks[k].split(":")[0]; chunk=trimStr(chunk).replace(/^\[|\]$/g,""); if(chunk) set[chunk]=1; } } }
+    var out=[]; for(var kk in set){ if(set.hasOwnProperty(kk)) out.push(kk); } return out;
+  }catch(e){ return []; }
+}
+
+/* ======================= RUN ALL CHECKS ================= */
+var CHK={};              // per-check state, keyed by check.key
+var CURTAB="summary";
+var CASE_FROM="", CASE_TO="";
+var SUMMARY_META=null;   // {label, user, filter, domain, winStr, iocList, rows[]}
+
+function gatherCtx(){
+  var iocs=[]; var parts=String($("iocBox").value).split(/[\r\n,;]+/);
+  for(var i=0;i<parts.length;i++){ var s=trimStr(parts[i]).toLowerCase(); if(s) iocs.push(s); }
+  var df=parseDate($("winFrom").value); var dt=parseDate($("winTo").value);
+  // a to-date given as YYYY-MM-DD (midnight) extends to end-of-day, matching the tenant tool
+  if(dt!=null && /^\d{4}-\d{2}-\d{2}$/.test(trimStr($("winTo").value))) dt=dt+(23*3600+59*60+59)*1000+999;
+  return { tenant_domain:trimStr($("tenantDomain").value), iocs:iocs, date_from:df, date_to:dt };
+}
+function truncCell(v){ var s=String(v==null?"":v); if(s.length>220) s=s.substring(0,217)+"..."; return s.replace(/[\r\n]+/g," "); }
+
+function runAllChecks(doExport){
+  if(BUSY) return;
+  var label=requireLabel(); if(!label) return;
+  var hawkRoot=trimStr($("hawkPath").value);
+  if(!hawkRoot || !folderExists(hawkRoot)){ setStatus("Hawk folder not found: "+hawkRoot,"err"); return; }
+  var fso=new ActiveXObject("Scripting.FileSystemObject");
+  if(!fso.FolderExists(hawkRoot+"\\Tenant")){
+    if(!confirm("'"+hawkRoot+"' has no 'Tenant' subfolder.\n\nRun anyway (treat it as the Hawk root)?")) return;
+  }
+  BUSY=true; $("runBtn").disabled=true;
+  setStatus("Running "+CHECKS.length+" checks…","muted");
+
+  var ctx=gatherCtx();
+  var user=trimStr($("userScope").value); if(!user) user=null;
+  var applyUserFilter = !!user && $("scopeFilter").checked;
+  var extras = applyUserFilter ? lookupUserIds(hawkRoot, user) : {};
+
+  CHK={};
+  for(var ci=0;ci<CHECKS.length;ci++){
+    var check=CHECKS[ci];
+    var scoped=resolveFiles(check, hawkRoot, user);
+    var st={cols:["_flag","_reason"], items:[], sourcePaths:[], nTotal:0, nSusp:0, nWindow:0, nIoc:0,
+            sortKey:-1, sortDir:1, status:"", filteredByUser:0};
+    var allCols=[], seenCol={}, seenKey={};
+    for(var fi=0;fi<scoped.length;fi++){
+      var cf=scoped[fi].cf, path=scoped[fi].path; st.sourcePaths.push(baseName(path));
+      var ds; try{ ds=loadCsv(path); }catch(eL){ appendLog("!! error reading "+baseName(path)+": "+eL.message); continue; }
+      var rows=ds.rows;
+      if(cf.keep){ var kept=[]; for(var ki=0;ki<rows.length;ki++){ try{ if(cf.keep(rows[ki])) kept.push(rows[ki]); }catch(ek){} } rows=kept; }
+      for(var cci=0;cci<ds.fieldnames.length;cci++){ var fn=ds.fieldnames[cci]; if(fn && !seenCol[fn]){ seenCol[fn]=1; allCols.push(fn); } }
+      for(var r=0;r<rows.length;r++){ var row=rows[r];
+        if(applyUserFilter && cf.scope==="tenant" && !rowMentionsUser(row, user, extras)){ st.filteredByUser++; continue; }
+        var key=dedupeKey(row); if(seenKey[key]) continue; seenKey[key]=1;
+        if(!("_source_file" in row)) row["_source_file"]=baseName(path);
+        var res=check.flag(row, ctx); var flag=res[0], reason=res[1];
+        st.items.push({row:row, flag:flag, reason:reason, d:rowDate(row)});
+      }
+    }
+    if(!seenCol["_source_file"]) allCols.push("_source_file");
+    st.cols=["_flag","_reason"].concat(allCols);
+    // order: severity desc, then date desc
+    st.items.sort(function(a,b){ var sa=FLAG_SEVERITY[a.flag]||0, sb=FLAG_SEVERITY[b.flag]||0;
+      if(sa!==sb) return sb-sa; var da=(a.d==null?0:a.d), db=(b.d==null?0:b.d); return db-da; });
+    st.nTotal=st.items.length;
+    for(var it=0;it<st.items.length;it++){ var fl=st.items[it].flag;
+      if(fl==="suspicious"||fl==="ioc") st.nSusp++; if(fl==="ioc") st.nIoc++; if(fl==="in_window") st.nWindow++; }
+    var stat=st.nTotal+" rows reviewed | "+st.nSusp+" suspicious | "+st.nWindow+" in window only | "+st.nIoc+" IOC hits";
+    if(applyUserFilter && st.filteredByUser) stat+=" | "+st.filteredByUser+" tenant rows filtered out (user scope)";
+    if(!scoped.length) stat="No source files found for this check.";
+    st.status=stat;
+    CHK[check.key]=st;
+  }
+
+  var noWindow=(ctx.date_from==null && ctx.date_to==null);
+  SUMMARY_META={ label:label, user:(user||"(tenant only)"), filter:(applyUserFilter?"yes":"no"),
+                 domain:(ctx.tenant_domain||"(not set)"),
+                 winStr:(noWindow?"(no window)":(($("winFrom").value||"…")+"  ->  "+($("winTo").value||"…"))),
+                 noWindow:noWindow,
+                 iocList:(ctx.iocs.length?ctx.iocs.join(", "):"(none)") };
+
+  buildTabs();
+  CURTAB="summary"; renderActive();
+  $("results").className="";
+  $("srcpill").innerHTML=esc(baseName(hawkRoot))+" &middot; "+CHECKS.length+" checks";
+  BUSY=false; $("runBtn").disabled=false;
+
+  var produced=[], uaTop=[];
+  if(doExport){ produced=exportFlaggedCsvs(true);
+    // uaAutoExport first so its parsed dataset feeds the section-10 markdown appendix (A6, no re-parse).
+    var uaRes=uaAutoExport(hawkRoot);
+    produced=produced.concat(exportMarkdown(true, uaRes?uaRes.ua:null));
+    if(uaRes){ produced=produced.concat(uaRes.files); uaTop=uaRes.top; } }
+  writeRunInfo($("outDir").value, hawkRoot, produced);
+  var summ=buildRunSummary(); if(summ && uaTop.length) summ.topIocs=uaTop;
+  patchRunInfoSummary(summ);
+
+  setStatus("Done: "+summ.entries+" rows reviewed, "+summ.flagged+" flagged across "+CHECKS.length+" checks."+(doExport?" Exports + indicators written.":"")+(noWindow?" — NOTE: no incident window set; window heuristics flag broadly":""),"ok");
+}
+
+/* ---------- tab bar ---------- */
+function buildTabs(){
+  var h="";
+  h+='<span class="tab" data-tab="summary">Summary</span>';
+  for(var ci=0;ci<CHECKS.length;ci++){ var c=CHECKS[ci], st=CHK[c.key];
+    var bdg=""; if(st){ if(st.nIoc>0) bdg=' <span class="bdg ioc">'+st.nIoc+'!</span>';
+      else if(st.nSusp>0) bdg=' <span class="bdg susp">'+st.nSusp+'?</span>';
+      else if(st.nTotal>0) bdg=' <span class="bdg">'+st.nTotal+'</span>'; }
+    h+='<span class="tab" data-tab="'+c.key+'">'+esc(c.title)+bdg+'</span>';
+  }
+  h+='<span class="tab" data-tab="useractivity" title="Auth / mailbox / rules / admin, timeline, sessions, indicators">User Activity</span>';
+  h+='<span class="tab" data-tab="iocsweep" title="Generic recursive IOC substring sweep over CSV / JSON / TXT">IOC Sweep</span>';
+  $("tabbar").innerHTML=h;
+  var tabs=$("tabbar").getElementsByTagName("span");
+  for(var i=0;i<tabs.length;i++){ if(tabs[i].getAttribute("data-tab")){ tabs[i].onclick=function(){
+    CURTAB=this.getAttribute("data-tab"); renderActive(); }; } }
+  highlightTabs();
+}
+function highlightTabs(){
+  var tabs=$("tabbar").getElementsByTagName("span");
+  for(var i=0;i<tabs.length;i++){ var k=tabs[i].getAttribute("data-tab"); if(!k) continue;
+    tabs[i].className=(k===CURTAB)?"tab on":"tab"; }
+}
+function renderActive(){
+  highlightTabs();
+  var isSummary=(CURTAB==="summary");
+  var isUA=(CURTAB==="useractivity");
+  var isSW=(CURTAB==="iocsweep");
+  var isCheck=(!isSummary && !isUA && !isSW);
+  showEl("summaryCard", isSummary);
+  showEl("checkCard", isCheck);
+  showEl("uaCard", isUA);
+  showEl("swCard", isSW);
+  if(!isCheck && !isUA) closeDetail();
+  if(isSummary){ renderSummary(); return; }
+  if(isUA){ renderUA(); return; }
+  if(isSW){ renderSW(); return; }
+  QUERY=""; $("q").value="";
+  renderCheck(CURTAB);
+}
+
+/* ---------- summary ---------- */
+function renderSummary(){
+  if(!SUMMARY_META){ return; }
+  var m=SUMMARY_META, s="";
+  s+="Hawk folder        : "+trimStr($("hawkPath").value)+"\n";
+  s+="Case label         : "+m.label+"\n";
+  s+="User scope         : "+m.user+"\n";
+  s+="Tenant-log filter  : "+m.filter+"\n";
+  s+="Tenant domain      : "+m.domain+"\n";
+  s+="Incident window    : "+m.winStr+"    (NOTE: window participates in scoring for these BEC checks)\n";
+  if(m.noWindow) s+="                     NOTE: no incident window set; window heuristics flag broadly\n";
+  s+="IOCs               : "+m.iocList+"\n";
+  s+="\n--- Section-10 persistence-check matrix ----------\n\n";
+  s+=pad("Check",26)+pad("Rows",6)+"  "+pad("Susp",6)+"  "+pad("IOC",5)+"  Files\n";
+  s+=rep("-",100)+"\n";
+  for(var ci=0;ci<CHECKS.length;ci++){ var c=CHECKS[ci], st=CHK[c.key];
+    var files=st?st.sourcePaths.join("; "):"";
+    s+=pad(c.title,26)+padL(st?st.nTotal:0,6)+"  "+padL(st?st.nSusp:0,6)+"  "+padL(st?st.nIoc:0,5)+"  "+files+"\n"; }
+  s+="\nVerdict logic:\n";
+  s+="  * 0 rows                          -> No observable activity\n";
+  s+="  * rows but 0 suspicious / 0 IOC   -> Activity present, none attacker-attributable\n";
+  s+="  * suspicious or IOC > 0           -> REVIEW - confirm before clearing\n";
+  $("summaryBody").innerHTML=esc(s);
+}
+function pad(s,n){ s=String(s); while(s.length<n) s+=" "; return s; }
+function padL(s,n){ s=String(s); while(s.length<n) s=" "+s; return s; }
+function rep(ch,n){ var s=""; for(var i=0;i<n;i++) s+=ch; return s; }
+
+
+/* ---------- check grid ---------- */
+function flagChip(flag){
+  if(flag==="ioc") return '<span class="fl fl-ioc">IOC</span>';
+  if(flag==="suspicious") return '<span class="fl fl-susp">suspicious</span>';
+  if(flag==="in_window") return '<span class="fl fl-inwin">in window</span>';
+  return "";
+}
+function rowClassFor(flag){ if(flag==="ioc") return "r-ioc"; if(flag==="suspicious") return "r-susp"; if(flag==="in_window") return "r-inwin"; return ""; }
+function checkFiltered(st){
+  var out=[];
+  for(var i=0;i<st.items.length;i++){ var it=st.items[i];
+    if(QUERY){ var blob=lc(it.flag+" "+it.reason);
+      for(var k in it.row){ if(it.row.hasOwnProperty(k)){ var v=it.row[k]; if(v) blob+=" "+lc(v); } }
+      if(blob.indexOf(QUERY)<0) continue; }
+    out.push(it);
+  }
+  return out;
+}
+function renderCheck(key){
+  ACTIVE_TBL="tbl"; ACTIVE_SCROLL="tblScroll"; SUBTAB=""; ACTIVE_RENDER=null;
+  var st=CHK[key]; if(!st) return;
+  var check=null; for(var ci=0;ci<CHECKS.length;ci++){ if(CHECKS[ci].key===key){ check=CHECKS[ci]; break; } }
+  $("checkTitle").innerHTML=esc(check.title);
+  $("checkPurpose").innerHTML=esc(check.purpose);
+  $("checkStatus").innerHTML=esc("Source files: "+(st.sourcePaths.length?st.sourcePaths.join(", "):"(none found)")+"  —  "+st.status);
+  var items=checkFiltered(st);
+  if(st.sortKey>=0){ var k=st.sortKey, dir=st.sortDir;
+    items=items.slice(0);
+    items.sort(function(a,b){ var x=cellVal(a,k,st.cols), y=cellVal(b,k,st.cols);
+      var nx=isNumStr(x), ny=isNumStr(y); if(nx&&ny) return (parseFloat(x)-parseFloat(y))*dir;
+      x=lc(x); y=lc(y); return x<y?-dir:(x>y?dir:0); }); }
+  var shown=items.length>MAXROWS?MAXROWS:items.length;
+  var html="<thead><tr>";
+  for(var c=0;c<st.cols.length;c++){ var arrow=(st.sortKey===c)?(st.sortDir>0?" ▲":" ▼"):"";
+    html+='<th data-k="'+c+'">'+esc(st.cols[c])+arrow+'</th>'; }
+  html+="</tr></thead><tbody>";
+  for(var i=0;i<shown;i++){ var it=items[i]; var rc=rowClassFor(it.flag);
+    html+='<tr data-i="'+i+'"'+(rc?(' class="'+rc+'"'):'')+' style="cursor:pointer">';
+    for(var cc=0;cc<st.cols.length;cc++){
+      var col=st.cols[cc], v;
+      if(col==="_flag"){ v=flagChip(it.flag); html+='<td class="first">'+v+'</td>'; continue; }
+      if(col==="_reason"){ html+='<td title="'+esc(it.reason)+'">'+esc(it.reason)+'</td>'; continue; }
+      v=truncCell(getA(it.row,col));
+      html+='<td class="mono" title="'+esc(String(getA(it.row,col)))+'">'+esc(v)+'</td>';
+    }
+    html+="</tr>";
+  }
+  html+="</tbody>";
+  $("tbl").innerHTML=html;
+  $("count").innerHTML=nf(items.length)+" rows"+(shown<items.length?(" (showing "+nf(shown)+")"):"");
+  wireHeaders(st);
+  setupColResize();
+  applyFreeze();
+  window.__viewItems=items;
+}
+function cellVal(it,k,cols){ var col=cols[k]; if(col==="_flag") return it.flag; if(col==="_reason") return it.reason; return getA(it.row,col); }
+function isNumStr(s){ s=trimStr(String(s)); return s!=="" && /^-?\d+(\.\d+)?$/.test(s); }
+function wireHeaders(st){
+  var ths=$("tbl").getElementsByTagName("th");
+  for(var i=0;i<ths.length;i++){ ths[i].onclick=function(e){
+    e=e||window.event; var t=e.target||e.srcElement;
+    if(t && /\bcgrip\b/.test(t.className+"")) return;
+    var k=parseInt(this.getAttribute("data-k"),10);
+    if(st.sortKey===k) st.sortDir*=-1; else { st.sortKey=k; st.sortDir=1; }
+    renderCheck(CURTAB);
+  }; }
+}
+function applyFreeze(){
+  var sc=gscroll(); if(!sc) return;
+  var tb=gtbl(); if(!tb) return;
+  var ths=tb.getElementsByTagName("th"); var y=sc.scrollTop;
+  for(var i=0;i<ths.length;i++){ ths[i].style.top=y+"px"; }
+}
+
+/* ---------- row detail ---------- */
+function renderDetail(it){
+  var h='<div style="margin-bottom:6px">'+flagChip(it.flag)+' <span class="mono">'+esc(it.reason||"(no flag)")+'</span></div>';
+  h+='<div class="dl">';
+  for(var k in it.row){ if(!it.row.hasOwnProperty(k)) continue; var v=it.row[k]; if(v==null||v==="") continue;
+    h+='<div class="mono"><span class="muted">'+esc(k)+':</span> '+esc(String(v))+'</div>'; }
+  h+='</div>';
+  $("detBody").innerHTML=h;
+  showEl("detailCard",true);
+}
+function closeDetail(){ showEl("detailCard",false); $("detBody").innerHTML=""; }
+
+/* ---------- exports ---------- */
+function cq(v){ v=(v==null)?"":String(v); return /[",\r\n]/.test(v)?('"'+v.replace(/"/g,'""')+'"'):v; }
+function nowStamp(){ var d=new Date(); function p(x){return (x<10?"0":"")+x;}
+  return d.getFullYear()+""+p(d.getMonth()+1)+p(d.getDate())+"_"+p(d.getHours())+p(d.getMinutes())+p(d.getSeconds()); }
+function ensureDir(dir){ try{ var fso=new ActiveXObject("Scripting.FileSystemObject");
+  if(!fso.FolderExists(dir)){ var parts=String(dir).split("\\"), cur=parts[0];
+    for(var i=1;i<parts.length;i++){ cur+="\\"+parts[i]; if(cur.length>3 && !fso.FolderExists(cur)){ try{ fso.CreateFolder(cur); }catch(e){} } } }
+}catch(e2){} }
+function exportFlaggedCsvs(silent){
+  var dir=trimStr($("outDir").value); if(!dir){ if(!silent) setStatus("Set an output directory","err"); return []; }
+  ensureDir(dir);
+  var stamp=nowStamp(), written=[];
+  for(var ci=0;ci<CHECKS.length;ci++){ var check=CHECKS[ci], st=CHK[check.key]; if(!st) continue;
+    var flagged=[]; for(var i=0;i<st.items.length;i++){ if(st.items[i].flag) flagged.push(st.items[i]); }
+    if(!flagged.length) continue;
+    var cols=st.cols.slice(0);   // _flag,_reason already first
+    var lines=[]; var hd=[]; for(var c=0;c<cols.length;c++) hd.push(cq(cols[c])); lines.push(hd.join(","));
+    for(var r=0;r<flagged.length;r++){ var it=flagged[r]; var cells=[];
+      for(var cc=0;cc<cols.length;cc++){ var col=cols[cc]; var v=(col==="_flag")?it.flag:((col==="_reason")?it.reason:getA(it.row,col)); cells.push(cq(v)); }
+      lines.push(cells.join(",")); }
+    var path=dir+"\\flagged_"+check.key+"_"+stamp+".csv";
+    try{ writeUtf8(path, lines.join("\r\n")); written.push(baseName(path)); }catch(e){ appendLog("export failed "+path+": "+e.message); }
+  }
+  if(!silent){ if(written.length) setStatus(written.length+" flagged CSV(s) written to "+dir,"ok"); else setStatus("No rows were flagged across any check — nothing exported.","muted"); }
+  return written;
+}
+function mdc(v){ return String(v==null?"":v).replace(/\|/g,"\\|").replace(/[\r\n]+/g," "); }
+/* silent: suppress status toasts. uaData: {events,iocs,sessions} from uaAutoExport (/auto path) so
+   the appendix is built without re-parsing; when absent, falls back to the loaded UA tab (A6). */
+function exportMarkdown(silent, uaData){
+  var dir=trimStr($("outDir").value); if(!dir){ if(!silent) setStatus("Set an output directory","err"); return []; }
+  ensureDir(dir);
+  var ctx=gatherCtx(); var user=trimStr($("userScope").value)||null;
+  var L=[];
+  L.push("# Persistence & Lateral Movement Check\n");
+  L.push("_Hawk folder:_ `"+trimStr($("hawkPath").value)+"`  ");
+  L.push("_Case label:_ `"+sanitHost($("caseLabel").value)+"`  ");
+  L.push("_User scope:_ `"+(user||"(tenant only)")+"`  ");
+  if(user && $("scopeFilter").checked) L.push("_Tenant-log user filter:_ `on`  ");
+  L.push("_Tenant domain:_ `"+(ctx.tenant_domain||"(not set)")+"`  ");
+  if(ctx.date_from!=null || ctx.date_to!=null) L.push("_Incident window:_ "+($("winFrom").value||"…")+" -> "+($("winTo").value||"…")+"  ");
+  if(ctx.iocs.length){ var ib=[]; for(var i=0;i<ctx.iocs.length;i++) ib.push("`"+ctx.iocs[i]+"`"); L.push("_IOCs:_ "+ib.join(", ")+"  "); }
+  L.push("");
+  L.push("| Persistence vector | Finding | Evidence / notes |");
+  L.push("| --- | --- | --- |");
+  for(var ci=0;ci<CHECKS.length;ci++){ var check=CHECKS[ci], st=CHK[check.key];
+    var finding, notes;
+    if(!st || !st.sourcePaths.length){ finding="**Not run / no source files**"; notes="No matching CSVs in this Hawk folder."; }
+    else if(st.nSusp===0 && st.nTotal===0){ finding="**None observed**"; notes="Reviewed `"+st.sourcePaths.join(", ")+"` - zero entries."; }
+    else if(st.nSusp===0){ finding="**None observed**"; notes="Reviewed "+st.nTotal+" row(s); none matched IOCs or heuristic flags. Files: `"+st.sourcePaths.join(", ")+"`."; }
+    else { finding="**REVIEW** - "+st.nSusp+" suspicious row(s)"; var iocNote=st.nIoc?(" ("+st.nIoc+" IOC match"+(st.nIoc!==1?"es":"")+")"):"";
+      notes=st.nSusp+" of "+st.nTotal+" reviewed flagged"+iocNote+". See exported `flagged_"+check.key+"_*.csv`."; }
+    L.push("| "+check.label+" | "+finding+" | "+notes+" |");
+  }
+  L.push("");
+  L.push("**Conclusion (auto-summary):** ");
+  var anySusp=false; for(var cj=0;cj<CHECKS.length;cj++){ var s2=CHK[CHECKS[cj].key]; if(s2 && s2.nSusp>0) anySusp=true; }
+  if(anySusp) L.push("One or more persistence vectors flagged rows for review. Confirm each row out-of-band before concluding.\n");
+  else L.push("No attacker-attributable persistence mechanism was auto-flagged. Manual review of the source CSVs still recommended before clearing.\n");
+
+  /* ---- A6: Phase-2 session / indicator appendix ---- */
+  var uaEvents=null, uaIocs=null, sessArr=null;
+  if(uaData && uaData.events){ uaEvents=uaData.events; uaIocs=uaData.iocs||uaExtractIocs(uaData.events); sessArr=uaData.sessions||uaSessions(uaData.events); }
+  else if(UA_LOADED && UA && UA.events){ uaEvents=UA.events; uaIocs=uaExtractIocs(UA.events); sessArr=uaSessions(UA.events); }
+  if(uaEvents){
+    L.push("## Session analysis (AiTM candidates)");
+    L.push("");
+    L.push("| OWA Session | Flag | First | Last | Events | IPs | OS | Browsers |");
+    L.push("| --- | --- | --- | --- | --- | --- | --- | --- |");
+    var picks=[], si;
+    for(si=0; si<sessArr.length && picks.length<5; si++){ if(sessArr[si].aitm) picks.push(sessArr[si]); }
+    if(!picks.length){ for(si=0; si<sessArr.length && picks.length<5; si++){ if(sessArr[si].replay) picks.push(sessArr[si]); } }
+    if(!picks.length) L.push("| _(no session-replay candidates)_ |  |  |  |  |  |  |  |");
+    else for(si=0; si<picks.length; si++){ var ss=picks[si];
+      L.push("| "+mdc(ss.owa_session)+" | "+(ss.aitm?"AITM":(ss.replay?"replay":""))+" | "+mdc(ss.first)+" | "+mdc(ss.last)+" | "+ss.events+" | "+mdc(ss.ips)+" | "+mdc(ss.oss)+" | "+mdc(ss.browsers)+" |"); }
+    L.push("");
+    /* B7: impossible-travel table — only when the operator has computed it (never from /auto,
+       which must not touch ip-api). */
+    if(TRAVEL && TRAVEL.computed){
+      L.push("## Impossible travel");
+      L.push("");
+      L.push("_"+TRAVEL.flagged.length+" flagged · "+TRAVEL.evaluated+" pairs evaluated · "
+        +TRAVEL.supAllowed+" allowed-IP / "+TRAVEL.supMsft+" Microsoft / "+TRAVEL.supAsn+" same-ASN suppressed · "
+        +TRAVEL.skippedNoGeo+" skipped (no geo)_");
+      L.push("");
+      L.push("| User | From (UTC) | From IP | From geo | To (UTC) | To IP | To geo | Δt | km | km/h | Notes |");
+      L.push("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |");
+      if(!TRAVEL.flagged.length) L.push("| _(no impossible-travel pairs)_ |  |  |  |  |  |  |  |  |  |  |");
+      else for(var tvj=0; tvj<TRAVEL.flagged.length && tvj<10; tvj++){ var tp=TRAVEL.flagged[tvj];
+        L.push("| "+mdc(tp.user)+" | "+msToStr(tp.fromTs)+" | "+mdc(tp.fromIp)+" | "+mdc(tp.fromGeo)+" | "+msToStr(tp.toTs)+" | "+mdc(tp.toIp)+" | "+mdc(tp.toGeo)+" | "+travDt(tp.dt)+" | "+tp.km+" | "+tp.kmh+" | "+mdc(tp.notes)+" |"); }
+    } else {
+      L.push("_Impossible-travel not computed for this export (requires geo enrichment)._");
+    }
+    L.push("");
+    L.push("## Cross-user indicators");
+    L.push("");
+    L.push("| Type | Value | Users |");
+    L.push("| --- | --- | --- |");
+    var cu=uaCrossUser(uaEvents);
+    if(!cu.length) L.push("| _(none)_ |  |  |");
+    else for(var cci=0; cci<cu.length && cci<15; cci++) L.push("| "+mdc(cu[cci].type)+" | "+mdc(cu[cci].value)+" | "+mdc(cu[cci].users.join(", "))+" |");
+    L.push("");
+    L.push("## Indicator IPs");
+    L.push("");
+    L.push("| IP | Count | Users | Cross-user | Country | City | ASN/ISP |");
+    L.push("| --- | --- | --- | --- | --- | --- | --- |");
+    var iocList=ctx.iocs, ipRows=[];
+    for(var ii=0; ii<uaIocs.length && ipRows.length<15; ii++){ var ir=uaIocs[ii]; if(ir.type!=="IP") continue;
+      var vlc=lc(ir.value), isIoc=false; for(var qq=0;qq<iocList.length;qq++){ if(iocList[qq] && vlc.indexOf(iocList[qq])>=0){ isIoc=true; break; } }
+      if(ir.cross_user!=="YES" && !isIoc) continue;
+      var g=(UA_GEO[ir.value]||{}), asn=g["as"]||g.isp||g.org||"";
+      ipRows.push("| "+mdc(ir.value)+" | "+ir.count+" | "+mdc(ir.users)+" | "+(ir.cross_user==="YES"?"YES":"")+" | "+mdc(g.country||"")+" | "+mdc(g.city||"")+" | "+mdc(asn)+" |"); }
+    if(!ipRows.length) L.push("| _(none)_ |  |  |  |  |  |  |");
+    else for(var ip2=0; ip2<ipRows.length; ip2++) L.push(ipRows[ip2]);
+    L.push("");
+    L.push("_Session/indicator rows are triage candidates — confirm each out-of-band before reporting._");
+  } else {
+    L.push("_User-activity analysis not loaded for this export — load the User Activity tab and re-export to include session/indicator tables._");
+  }
+  L.push("");
+
+  var path=dir+"\\persistence_check_matrix.md";
+  try{ writeUtf8(path, L.join("\n")); if(!silent) setStatus("Section-10 markdown written to "+path,"ok"); return [baseName(path)]; }
+  catch(e){ if(!silent) setStatus("Markdown export failed: "+e.message,"err"); return []; }
+}
+function copyFlagged(){
+  var st=CHK[CURTAB]; if(!st){ setStatus("Open a check tab first","err"); return; }
+  var flagged=[]; for(var i=0;i<st.items.length && flagged.length<500;i++){ if(st.items[i].flag) flagged.push(st.items[i]); }
+  if(!flagged.length){ setStatus("No flagged rows in this check","muted"); return; }
+  var out=[st.cols.join("\t")];
+  for(var r=0;r<flagged.length;r++){ var it=flagged[r], cells=[];
+    for(var c=0;c<st.cols.length;c++){ var col=st.cols[c]; cells.push(col==="_flag"?it.flag:(col==="_reason"?it.reason:getA(it.row,col))); }
+    out.push(cells.join("\t")); }
+  try{ window.clipboardData.setData("Text", out.join("\r\n")); setStatus("Copied "+flagged.length+" flagged row(s) (TSV)","ok"); }
+  catch(e){ setStatus("Copy failed: "+e.message,"err"); }
+}
+
+/* ---------- settings sidecar + resizable columns (VERBATIM family, keyed per tab) ---------- */
+var SETTINGS={}, COLW={}, DRAG=null;
+function settingsPath(){ var d=htaFolder(); return d?(d+"\\HawkTriage-Wrapper.settings.json"):""; }
+function loadSettings(){
+  try{ var p=settingsPath();
+    if(p && fileExists(p)){ var o=JSON.parse(readUtf8(p)); if(o && typeof o==="object") SETTINGS=o; }
+  }catch(e){ SETTINGS={}; }
+  if(!SETTINGS) SETTINGS={};
+  if(SETTINGS.colw && typeof SETTINGS.colw==="object") COLW=SETTINGS.colw;
+}
+function saveSettings(){ try{ var p=settingsPath(); if(p) writeUtf8(p, JSON.stringify(SETTINGS)); }catch(e){} }
+function colwKey(){ return "t_"+CURTAB+(SUBTAB?("_"+SUBTAB):""); }
+function curZoom(){
+  try{ var el=$("content");
+    var z=parseFloat(el.style.zoom||(el.currentStyle&&el.currentStyle.zoom)||"");
+    if(!z && window.getComputedStyle) z=parseFloat(getComputedStyle(el).zoom);
+    return (z&&z>0)?z:1;
+  }catch(e){ return 1; }
+}
+function setupColResize(){
+  var tbl=gtbl(); if(!tbl) return;
+  var ths=tbl.getElementsByTagName("th"); if(!ths.length) return;
+  var key=colwKey(), w=COLW[key];
+  if(w && w.length===ths.length){
+    tbl.style.tableLayout="fixed"; tbl.style.width="auto";
+    for(var j=0;j<ths.length;j++) ths[j].style.width=w[j]+"px";
+  } else { tbl.style.tableLayout=""; tbl.style.width=""; }
+  for(var i=0;i<ths.length;i++){
+    var g=document.createElement("div");
+    g.className="cgrip"; g.setAttribute("data-ci",String(i));
+    g.title="Drag to resize column — double-click to reset all widths";
+    g.onmousedown=gripDown; g.ondblclick=gripReset;
+    ths[i].appendChild(g);
+  }
+}
+function gripDown(e){
+  e=e||window.event;
+  var ci=parseInt(this.getAttribute("data-ci"),10);
+  var tbl=gtbl(), ths=tbl.getElementsByTagName("th");
+  if(isNaN(ci)||ci<0||ci>=ths.length) return false;
+  var key=colwKey(), w=COLW[key];
+  if(!w || w.length!==ths.length){
+    w=[]; for(var i=0;i<ths.length;i++) w.push(ths[i].offsetWidth);
+    COLW[key]=w;
+    tbl.style.tableLayout="fixed"; tbl.style.width="auto";
+    for(var j=0;j<ths.length;j++) ths[j].style.width=w[j]+"px";
+  }
+  DRAG={key:key, ci:ci, x:(e.clientX||0), w:w[ci], th:ths[ci], z:curZoom()};
+  document.onmousemove=gripMove; document.onmouseup=gripUp;
+  document.onselectstart=function(){ return false; };
+  if(e.preventDefault) e.preventDefault(); e.returnValue=false;
+  if(e.stopPropagation) e.stopPropagation(); e.cancelBubble=true;
+  return false;
+}
+function gripMove(e){
+  e=e||window.event; if(!DRAG) return false;
+  var w=Math.round(DRAG.w+((e.clientX||0)-DRAG.x)/DRAG.z);
+  if(w<40) w=40; if(w>1600) w=1600;
+  COLW[DRAG.key][DRAG.ci]=w; DRAG.th.style.width=w+"px";
+  return false;
+}
+function gripUp(){
+  document.onmousemove=null; document.onmouseup=null; document.onselectstart=null;
+  if(DRAG){ DRAG=null; SETTINGS.colw=COLW; try{ saveSettings(); }catch(e){} }
+}
+function gripReset(e){
+  e=e||window.event;
+  document.onmousemove=null; document.onmouseup=null; document.onselectstart=null; DRAG=null;
+  COLW[colwKey()]=null; SETTINGS.colw=COLW; try{ saveSettings(); }catch(er){}
+  var tbl=gtbl(); if(tbl){ tbl.style.tableLayout=""; tbl.style.width=""; }
+  if(ACTIVE_RENDER) ACTIVE_RENDER(); else renderCheck(CURTAB);
+  setStatus("Column widths reset","ok");
+  if(e){ if(e.stopPropagation) e.stopPropagation(); e.cancelBubble=true; }
+  return false;
+}
+
+/* ---------- presets ---------- */
+function presetsDir(){ var d=htaFolder(); return d?(d+"\\presets"):""; }
+function presetDict(){
+  var iocs=[]; var parts=String($("iocBox").value).split(/[\r\n]+/);
+  for(var i=0;i<parts.length;i++){ var s=trimStr(parts[i]); if(s) iocs.push(s); }
+  return { tenant_domain:trimStr($("tenantDomain").value), date_from:trimStr($("winFrom").value),
+           date_to:trimStr($("winTo").value), scope_user_filter:$("scopeFilter").checked, iocs:iocs };
+}
+function savePreset(){
+  var name; try{ name=window.prompt("Preset name:", "incident"); }catch(e){ name=null; }
+  if(!name) return; name=sanitHost(name); if(!name){ setStatus("Invalid preset name","err"); return; }
+  var dir=presetsDir(); if(!dir){ setStatus("Cannot locate app folder for presets","err"); return; }
+  ensureDir(dir);
+  var path=dir+"\\"+name+".json";
+  try{ writeUtf8(path, JSON.stringify(presetDict(),null,2)); setStatus("Preset saved: "+path,"ok"); }
+  catch(e){ setStatus("Save preset failed: "+e.message,"err"); }
+}
+function listPresets(){
+  var out=[], dir=presetsDir();
+  try{ var fso=new ActiveXObject("Scripting.FileSystemObject");
+    if(fso.FolderExists(dir)){ var e=new Enumerator(fso.GetFolder(dir).Files);
+      for(; !e.atEnd(); e.moveNext()){ var f=e.item(); if(/\.json$/i.test(f.Name+"")) out.push({name:f.Name+"", path:f.Path+""}); } } }catch(er){}
+  out.sort(function(a,b){ return a.name<b.name?-1:1; }); return out;
+}
+function openPresetPicker(){
+  var list=listPresets();
+  if(!list.length){ setStatus("No saved presets yet — use 'Save Preset…' first.","muted"); return; }
+  var sel=$("presetSel"); sel.innerHTML="";
+  for(var i=0;i<list.length;i++){ var o=document.createElement("option"); o.value=list[i].path; o.text=list[i].name; sel.add(o); }
+  showEl("presetRow",true);
+}
+function loadPresetPath(path){
+  try{ var data=JSON.parse(readUtf8(path));
+    $("tenantDomain").value=data.tenant_domain||""; DOM_TOUCHED=true;
+    $("winFrom").value=data.date_from||""; $("winTo").value=data.date_to||"";
+    $("scopeFilter").checked=!!data.scope_user_filter;
+    $("iocBox").value=(data.iocs&&data.iocs.length)?data.iocs.join("\r\n"):"";
+    setStatus("Preset loaded: "+baseName(path)+" ("+((data.iocs&&data.iocs.length)||0)+" IOCs)","ok");
+  }catch(e){ setStatus("Load preset failed: "+e.message,"err"); }
+}
+
+/* ---------- import IOCs ---------- */
+function importIocs(path){
+  var add; if(/\.csv$/i.test(path)) add=extractIocsFromCsv(path); else { try{ add=extractIocsFromText(readUtf8(path)); }catch(e){ setStatus("Could not read "+path+": "+e.message,"err"); return; } }
+  if(!add || !add.length){ setStatus("No IOCs found in "+baseName(path),"muted"); return; }
+  var cur=$("iocBox").value, curL={}, cp=String(cur).split(/[\r\n,;]+/);
+  for(var i=0;i<cp.length;i++){ var c=trimStr(cp[i]).toLowerCase(); if(c) curL[c]=1; }
+  var fresh=[]; for(var j=0;j<add.length;j++){ if(!curL[lc(add[j])]) fresh.push(add[j]); }
+  if(!fresh.length){ setStatus("No new IOCs in "+baseName(path),"muted"); return; }
+  fresh.sort();
+  $("iocBox").value=(trimStr(cur)?(cur.replace(/\s+$/,"")+"\r\n"):"")+fresh.join("\r\n");
+  setStatus("Added "+fresh.length+" IOC(s) from "+baseName(path),"ok");
+}
+
+/* ---------- browse Hawk folder ---------- */
+function browseHawk(){
+  try{
+    var sha=new ActiveXObject("Shell.Application");
+    var fld=sha.BrowseForFolder(0,"Select the Hawk output folder (contains a Tenant\\ subfolder).",0x51);
+    if(fld){ var p=""; try{ p=fld.Self.Path+""; }catch(e2){}
+      if(/^[a-z]:\\|^\\\\/i.test(p)){ $("hawkPath").value=p; onHawkFolder(p); }
+      else if(p) setStatus("That selection has no filesystem path — pick a real folder.","err"); }
+  }catch(e){ setStatus("Folder picker unavailable: "+e.message,"err"); }
+}
+function onHawkFolder(p){
+  labelGuessFrom(p);
+  // populate user scope
+  var users=findHawkUsers(p);
+  var sel=$("userScope"); sel.innerHTML="";
+  var o0=document.createElement("option"); o0.value=""; o0.text="(All users — tenant only)"; sel.add(o0);
+  for(var i=0;i<users.length;i++){ var o=document.createElement("option"); o.value=users[i]; o.text=users[i]; sel.add(o); }
+  setStatus("Hawk folder set: "+baseName(p)+(users.length?(" — "+users.length+" user folder(s) found"):"")+". Set the window/IOCs, then Run All Checks.","ok");
+}
+
+/* =========================================================================================
+   PHASE 2 — USER ACTIVITY (ported from src/Hawk_Triage_User_Activity_Tool.py v1.4.0)
+   Per-user auth/mailbox/rules/admin, merged timeline, AitM session-replay detection, IOC pivot
+   (cross-user), attachments, watchlists (allowed IPs), geo enrichment, CSV/JSONL/STIX export.
+   ========================================================================================= */
+var UA=null;                 // {root,files,users,errors,events,allEvents}
+var UA_LOADED=false;
+var UA_TAB="overview";
+var UA_QUERY="";
+var UA_ALLOWED={};           // allowed-IP set (lowercased -> 1), legacy ~/.hawk_triage_allowed_ips.txt
+var UA_GEO={};               // ip -> {country,city,as,isp,org}
+var UA_SORT={};              // per-subtab {k,dir}
+var UA_TAGGER=null, UA_REPLAYS={};
+var UA_SPRAY={};             // ip -> count of (ip,user) pairs with a failed->success landing (B8)
+var UA_SPRAY_PAIRS=[];       // [{ip,user}] for the Overview line
+var UA_GEO_RUNNING=false;    // geo throttle-queue guard (B9b)
+var UA_VIEWROWS=[], UA_CURCOLS=[], UA_LOADMSG="";
+
+var UA_CAT=[
+ [/^IOC_Filter_Manifest/i,"ignore"],[/_Investigate.*\.(csv|json|txt)$/i,"ignore"],[/^Hawk.*\.log$/i,"ignore"],
+ [/^Tenant_?Info/i,"ignore"],[/^commands\.txt$/i,"ignore"],[/AdminAuditLogConfig/i,"ignore"],[/^Attacker_Accessed_Subjects/i,"ignore"],
+ [/Entra_?Sign[_-]?In/i,"auth"],[/^SignIns?[_-]/i,"auth"],[/sign[_-]?in/i,"auth"],[/Azure_?AD_?Sign/i,"auth"],
+ [/All_?Mailbox_?Logon/i,"auth"],[/Mailbox_?Logon/i,"auth"],[/Logon_?Activity/i,"auth"],[/Authentication_?Log/i,"auth"],
+ [/Converted_?Authentication/i,"auth"],[/Raw_?Authentication/i,"auth"],[/MFA_?Status/i,"auth"],[/Risky?Users?/i,"auth"],[/RiskDetection/i,"auth"],
+ [/MailItemsAccessed/i,"mailbox"],[/SendActivity/i,"mailbox"],[/ExchangeItem(Group)?/i,"mailbox"],[/Mailbox_?Audit/i,"mailbox"],
+ [/Mailbox_?Activity/i,"mailbox"],[/Unified_?Audit/i,"mailbox"],[/All_?User_?Activity/i,"mailbox"],[/Exchange_?UAL/i,"mailbox"],[/Search_?UAL/i,"mailbox"],
+ [/Inbox_?Rules/i,"rules"],[/Forwarding/i,"rules"],[/MailboxSetting/i,"rules"],[/Mailbox_?Permission/i,"rules"],
+ [/Delegate/i,"rules"],[/AutoReply/i,"rules"],[/Mobile_?Devices?/i,"rules"],[/CAS_?Mailbox/i,"rules"],
+ [/Admin_?Audit/i,"admin"],[/EntraID_?Audit/i,"admin"],[/EntraIDAdministrators/i,"admin"],[/EntraIDUsers/i,"admin"],
+ [/Application.*Audit/i,"admin"],[/App_?Audit/i,"admin"],[/ApplicationCertsAndSecrets/i,"admin"],[/Consent/i,"admin"],
+ [/OAuth/i,"admin"],[/Service_?Principal/i,"admin"],[/Enterprise_?App/i,"admin"],[/User_?Changes/i,"admin"],
+ [/ExchangeOnlineAdministrators/i,"admin"],[/eDiscovery/i,"admin"]
+];
+var UA_ALIAS={
+  timestamp:["CreationTime","CreationDate","CreatedDateTime","createdDateTime","TimeGenerated","Timestamp","Date","ActivityDateTime","Time","LastLogonTime","WhenChangedUTC","WhenCreatedUTC","WhenChanged"],
+  user:["UserId","UserPrincipalName","userPrincipalName","User","Actor","MailboxOwnerUPN","InitiatedBy","TargetUserOrGroupName","UserIds","UserDisplayName"],
+  operation:["Operation","Operations","Activity","ActivityDisplayName","OperationType","EventType","RecordType","LogonType","RequestType","AzureActiveDirectoryEventType"],
+  ip:["ClientIP","ClientIPAddress","IPAddress","IpAddress","ipAddress","ActorIpAddress","ClientIp","SourceIP","Source_IP"],
+  correlation_id:["InterSystemsId","IntraSystemId","CorrelationId","correlationId","ClientRequestId","RequestId"],
+  owa_session_id:["SessionId","sessionId","AppAccessContext_AADSessionId","AppAccessContext_UniqueTokenId"],
+  user_agent:["UserAgent","userAgent","ClientInfoString","ClientAgent","BrowserType","DeviceDetail","DeviceProperties"],
+  client_app:["ClientAppUsed","clientAppUsed","AppDisplayName","appDisplayName","ClientApplication","Application","ApplicationId","AppId","ResourceDisplayName"],
+  status:["ResultStatus","Status","status","Result","LogonStatus","ConditionalAccessStatus","ResultStatusDetail"],
+  object:["Item_Subject","ItemSubject","Subject","ObjectId","TargetResources","Item","Folders_Path","Item_ParentFolder_Path","Folders_FolderItems_Subject_1","Identity"]
+};
+var UA_SENSITIVE=["new-inboxrule","set-inboxrule","remove-inboxrule","set-mailbox","add-mailboxpermission","remove-mailboxpermission","add-delegatepermission","consent to application","add app role assignment","add owner to application","add member to role","disable strong authentication","harddelete","add service principal"];
+var UA_DELETE=["softdelete","movetodeleteditems"];
+/* scripted / legacy-auth surfaces (A4): substrings hunted in user_agent OR client_app */
+var UA_SCRIPTED_UA=["bav2ropc","python","axios","okhttp","curl/","wget/","go-http-client","node-fetch","java/","powershell"];
+/* legacy auth client_app surfaces (equals/contains) */
+var UA_LEGACY_APP=["other clients","pop3","imap4","authenticated smtp","smtp auth"];
+var UA_ATT_COLS=["Item_Attachments","AffectedItems_Attachments","Attachments","AttachmentNames"];
+var UA_SUBJ_COLS=["Item_Subject","AffectedItems_Subject","Subject","ItemSubject"];
+var UA_IMID_COLS=["Item_InternetMessageId","AffectedItems_InternetMessageId","InternetMessageId"];
+var UA_ITEMID_COLS=["Item_Id","Item_ImmutableId","AffectedItems_Id","AffectedItems_ImmutableId"];
+var UA_COLS_EVENT=["Time","Operation","IP","OWA Session","Correlation","OS","Browser","Compliant","User Agent","App","Status","User","Object","Source"];
+var UA_COLS_TIMELINE=["Time","Cat","Operation","IP","OWA Session","User","App","Status","Source"];
+var UA_COLS_SESS=["OWA Session","Replay?","Events","#IPs","#OS","#Browser","#Users","First Seen","Last Seen","IPs","OS","Browsers","Users","Operations"];
+var UA_COLS_IOC=["Type","Value","Count","Cross-user","Users#","First Seen","Last Seen","Users","Top Ops","Country","City","ASN/ISP"];
+var UA_COLS_ATT=["Time","Operation","IP","OWA Session","User","Subject","Attachment","Size (B)","Internet Message ID","Item ID","Source"];
+var UA_COLS_TRAVEL=["User","From (UTC)","From IP","From geo","To (UTC)","To IP","To geo","Δt","km","km/h","Notes"];
+
+function msToStr(ms){ if(ms==null) return ""; var d=new Date(ms); function p(x){return (x<10?"0":"")+x;}
+  return d.getUTCFullYear()+"-"+p(d.getUTCMonth()+1)+"-"+p(d.getUTCDate())+" "+p(d.getUTCHours())+":"+p(d.getUTCMinutes())+":"+p(d.getUTCSeconds()); }
+function isoNow(){ var d=new Date(); function p(x){return (x<10?"0":"")+x;}
+  return d.getUTCFullYear()+"-"+p(d.getUTCMonth()+1)+"-"+p(d.getUTCDate())+"T"+p(d.getUTCHours())+":"+p(d.getUTCMinutes())+":"+p(d.getUTCSeconds())+".000Z"; }
+function uaUuid(){ function h(n){ var s=""; for(var i=0;i<n;i++) s+=Math.floor(Math.random()*16).toString(16); return s; }
+  return h(8)+"-"+h(4)+"-4"+h(3)+"-"+((8+Math.floor(Math.random()*4)).toString(16))+h(3)+"-"+h(12); }
+function keysOf(o){ var a=[]; for(var k in o){ if(o.hasOwnProperty(k)) a.push(k); } a.sort(); return a; }
+function cntOf(o){ var n=0; for(var k in o){ if(o.hasOwnProperty(k)) n++; } return n; }
+function stemOf(p){ var b=baseName(p); var i=b.lastIndexOf("."); return i>=0?b.substring(0,i):b; }
+function userProfile(){ try{ var h=new ActiveXObject("WScript.Shell").ExpandEnvironmentStrings("%USERPROFILE%")+""; return (h && h.charAt(0)!=="%")?h:""; }catch(e){ return ""; } }
+function uaIsEmail(s){ return /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(String(s)); }
+
+function parseTs(s){
+  if(!s) return null; s=trimStr(String(s));
+  var m=s.match(/^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2}):(\d{2})(?:\.\d+)?\s*(Z|[+\-]\d{2}:?\d{2})?/);
+  if(m){ var ms=Date.UTC(+m[1],+m[2]-1,+m[3],+m[4],+m[5],+m[6]); var off=m[7];
+    if(off && off!=="Z"){ var sign=off.charAt(0)==="-"?-1:1; var oh=parseInt(off.substr(1,2),10)||0; var om=parseInt(off.replace(":","").substr(3,2),10)||0; ms-=sign*((oh*60+om)*60000); }
+    return ms; }
+  m=s.match(/^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})$/); if(m) return Date.UTC(+m[1],+m[2]-1,+m[3],+m[4],+m[5],0);
+  m=s.match(/^(\d{4})-(\d{2})-(\d{2})$/); if(m) return Date.UTC(+m[1],+m[2]-1,+m[3],0,0,0);
+  m=s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})\s+(\d{1,2}):(\d{2}):(\d{2})\s*([AaPp][Mm])$/);
+  if(m){ var hh=+m[4]; if(hh>=1&&hh<=12){ var pm=/p/i.test(m[7]); if(pm&&hh!==12)hh+=12; if(!pm&&hh===12)hh=0; return Date.UTC(+m[3],+m[1]-1,+m[2],hh,+m[5],+m[6]); } return null; }
+  m=s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})\s+(\d{2}):(\d{2}):(\d{2})$/); if(m) return Date.UTC(+m[3],+m[1]-1,+m[2],+m[4],+m[5],+m[6]);
+  m=s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/); if(m) return Date.UTC(+m[3],+m[1]-1,+m[2],0,0,0);
+  return null;
+}
+function uaFirstPresent(row, keys){
+  var low={}; for(var k in row){ if(row.hasOwnProperty(k)) low[lc(k)]=k; }
+  for(var i=0;i<keys.length;i++){ var a=low[lc(keys[i])]; if(a==null) continue; var v=row[a]; if(v==null) continue;
+    var s=trimStr(String(v)); if(s && lc(s)!=="null" && lc(s)!=="none") return s; }
+  return "";
+}
+function uaParseDevice(blob){
+  var out={session_id:"",os:"",browser:"",is_compliant:"",display_name:"",device_id:""};
+  if(!blob) return out; var d=blob;
+  if(typeof blob==="string"){ try{ d=JSON.parse(blob); }catch(e){ return out; } }
+  if(d instanceof Array){
+    for(var i=0;i<d.length;i++){ var item=d[i]; if(!item||typeof item!=="object") continue;
+      var name=lc(item.Name||item.name||""); var val=String(item.Value!=null?item.Value:(item.value!=null?item.value:""));
+      if(name==="sessionid") out.session_id=val; else if(name==="os") out.os=val; else if(name==="browsertype") out.browser=val;
+      else if(name==="iscompliantandmanaged") out.is_compliant=val; else if(name==="iscompliant" && !out.is_compliant) out.is_compliant=val;
+      else if(name==="displayname") out.display_name=val; else if(name==="id"||name==="deviceid") out.device_id=val; }
+  } else if(d && typeof d==="object"){
+    out.os=String(d.operatingSystem||d.OperatingSystem||""); out.browser=String(d.browser||d.Browser||"");
+    out.display_name=String(d.displayName||""); out.device_id=String(d.deviceId||"");
+    var ic=d.isCompliantAndManaged; if(ic==null) ic=d.isCompliant; out.is_compliant=(ic==null)?"":String(ic);
+  }
+  return out;
+}
+function uaFormatDevice(blob){ var info=uaParseDevice(blob); var bits=[];
+  if(info.os) bits.push("OS="+info.os); if(info.browser) bits.push("BrowserType="+info.browser); if(info.display_name) bits.push("DisplayName="+info.display_name);
+  return bits.length?bits.join(" "):(blob?String(blob).substring(0,200):""); }
+/* Extract OS + Browser from a raw User-Agent / ClientInfoString (e.g. Client=OWA;Mozilla/5.0
+   (iPhone ...) Safari/604.1). MailItemsAccessed / OWA-browsing records carry the client string
+   here rather than in DeviceProperties, so this is the fallback that lets those rows contribute
+   OS/browser diversity to session-replay/AiTM detection. Tokens match the DeviceProperties
+   spellings (Windows10 / MacOs / Ios / Android / Linux; Edge / Chrome / Safari / Firefox) so the
+   two sources fold into the same distinct-value counts. */
+function uaParseUAString(s){
+  var out={os:"",browser:""}; if(!s) return out;
+  if(/iPhone|iPad|iPod|iOS |CPU (iPhone )?OS |CriOS|FxiOS/i.test(s)) out.os="Ios";
+  else if(/Android/i.test(s)) out.os="Android";
+  else if(/Windows NT|Windows Phone|Windows/i.test(s)) out.os="Windows10";
+  else if(/Mac OS X|Macintosh/i.test(s)) out.os="MacOs";
+  else if(/Linux|X11|CrOS/i.test(s)) out.os="Linux";
+  if(/Edg[eiroS]*\//i.test(s)) out.browser="Edge";
+  else if(/OPR\/|Opera/i.test(s)) out.browser="Opera";
+  else if(/Chrome\/|CriOS\//i.test(s)) out.browser="Chrome";
+  else if(/Firefox\/|FxiOS\//i.test(s)) out.browser="Firefox";
+  else if(/Safari\/|Version\/[0-9.]+ Mobile/i.test(s)) out.browser="Safari";
+  return out;
+}
+function uaRowToEvent(row, category, source, defaultUser){
+  var ts=uaFirstPresent(row,UA_ALIAS.timestamp), user=uaFirstPresent(row,UA_ALIAS.user)||defaultUser,
+      operation=uaFirstPresent(row,UA_ALIAS.operation), ip=uaFirstPresent(row,UA_ALIAS.ip),
+      corr=uaFirstPresent(row,UA_ALIAS.correlation_id), owa=uaFirstPresent(row,UA_ALIAS.owa_session_id),
+      ua=uaFirstPresent(row,UA_ALIAS.user_agent), app=uaFirstPresent(row,UA_ALIAS.client_app),
+      status=uaFirstPresent(row,UA_ALIAS.status), obj=uaFirstPresent(row,UA_ALIAS.object);
+  var audit=row["AuditData"]||row["auditData"], inner=null;
+  if(audit && typeof audit==="string"){ try{ inner=JSON.parse(audit); }catch(e){ inner=null; } }
+  var innerDict=(inner && typeof inner==="object" && !(inner instanceof Array));
+  if(innerDict){
+    if(!ts) ts=uaFirstPresent(inner,UA_ALIAS.timestamp); if(!user) user=uaFirstPresent(inner,UA_ALIAS.user);
+    if(!operation) operation=uaFirstPresent(inner,UA_ALIAS.operation); if(!ip) ip=uaFirstPresent(inner,UA_ALIAS.ip);
+    if(!corr) corr=uaFirstPresent(inner,UA_ALIAS.correlation_id); if(!owa) owa=uaFirstPresent(inner,UA_ALIAS.owa_session_id);
+    if(!ua) ua=uaFirstPresent(inner,UA_ALIAS.user_agent); if(!app) app=uaFirstPresent(inner,UA_ALIAS.client_app);
+    if(!status) status=uaFirstPresent(inner,UA_ALIAS.status); if(!obj) obj=uaFirstPresent(inner,UA_ALIAS.object);
+  }
+  var devBlob=null;
+  if(innerDict) devBlob=inner.DeviceProperties||inner.DeviceDetail;
+  if(!devBlob) devBlob=uaFirstPresent(row,["DeviceProperties","DeviceDetail"]);
+  if(!devBlob && ua && (ua.charAt(0)==="["||ua.charAt(0)==="{")) devBlob=ua;
+  var device=devBlob?uaParseDevice(devBlob):{session_id:"",os:"",browser:"",is_compliant:"",display_name:"",device_id:""};
+  if(!owa) owa=device.session_id;
+  if(!owa && innerDict){ var aac=inner.AppAccessContext; if(aac && typeof aac==="object") owa=String(aac.AADSessionId||aac.UniqueTokenId||""); }
+  // OS/Browser fallback from the raw client string (mailbox/OWA rows have no DeviceProperties)
+  if((!device.os || !device.browser) && ua){ var uap=uaParseUAString(ua); if(!device.os) device.os=uap.os; if(!device.browser) device.browser=uap.browser; }
+  if(ua && (ua.charAt(0)==="{"||ua.charAt(0)==="[")) ua=uaFormatDevice(ua);
+  obj=trimStr(String(obj).replace(/\s+/g," ")); if(obj.length>240) obj=obj.substring(0,240);
+  if(ua.length>240) ua=ua.substring(0,240);
+  return { timestamp:ts, ts:parseTs(ts), category:category, source_file:source, user:user?lc(user):"",
+    operation:operation, ip:ip, correlation_id:corr, owa_session_id:owa, user_agent:ua, client_app:app,
+    status:status, obj:obj, os_name:device.os, browser:device.browser, is_compliant:device.is_compliant, raw:row };
+}
+function uaCategorize(name){ for(var i=0;i<UA_CAT.length;i++){ if(UA_CAT[i][0].test(name)) return UA_CAT[i][1]; } return ""; }
+function uaUserFromFilename(fn, users){
+  if(!users.length) return ""; var stem=lc(fn).replace(/\.(csv|json)$/,"");
+  for(var i=0;i<users.length;i++){ var local=users[i].split("@")[0]; if(!local) continue;
+    var esc2=local.replace(/[.*+?^${}()|[\]\\]/g,"\\$&");
+    if(new RegExp("(^|[_\\-\\.@])"+esc2+"([_\\-\\.@]|$)").test(stem)) return users[i]; }
+  return "";
+}
+function uaWalk(root, out){
+  var fso=new ActiveXObject("Scripting.FileSystemObject"), folder;
+  try{ folder=fso.GetFolder(root); }catch(e){ return; }
+  var fe=new Enumerator(folder.Files); for(; !fe.atEnd(); fe.moveNext()) out.push(fe.item().Path+"");
+  var se=new Enumerator(folder.SubFolders); for(; !se.atEnd(); se.moveNext()) uaWalk(se.item().Path+"", out);
+}
+function uaDiscover(root){
+  var all=[]; uaWalk(root, all);
+  var userSet={}, discovered=[];
+  for(var i=0;i<all.length;i++){ var p=all[i]; if(!/\.(csv|json)$/i.test(p)) continue;
+    var user="", parts=p.split("\\");
+    for(var pp=0;pp<parts.length;pp++){ if(uaIsEmail(parts[pp])){ user=lc(parts[pp]); break; } }
+    if(user) userSet[user]=1;
+    var cat=uaCategorize(baseName(p)); if(!cat||cat==="ignore") continue;
+    discovered.push({path:p, category:cat, user:user});
+  }
+  var users=keysOf(userSet);
+  for(var d=0;d<discovered.length;d++){ if(!discovered[d].user) discovered[d].user=uaUserFromFilename(baseName(discovered[d].path), users); }
+  var byDir={};
+  for(var s=0;s<discovered.length;s++){ var dir=parentDir(discovered[s].path); if(!byDir[dir]) byDir[dir]={}; byDir[dir][baseName(discovered[s].path)]=1; }
+  var filtered=[];
+  for(var f=0;f<discovered.length;f++){ var nm=baseName(discovered[f].path), dir2=parentDir(discovered[f].path);
+    if(nm.indexOf("Simple_")!==0 && byDir[dir2]["Simple_"+nm]) continue; filtered.push(discovered[f]); }
+  var csvStems={};
+  for(var c=0;c<filtered.length;c++){ if(/\.csv$/i.test(filtered[c].path)) csvStems[parentDir(filtered[c].path)+"|"+lc(stemOf(filtered[c].path))]=1; }
+  var deduped=[];
+  for(var j=0;j<filtered.length;j++){ if(/\.json$/i.test(filtered[j].path)){ var pdir=parentDir(filtered[j].path);
+      var twin=(/\\json$/i.test(pdir))?parentDir(pdir):pdir; if(csvStems[twin+"|"+lc(stemOf(filtered[j].path))]) continue; }
+    deduped.push(filtered[j]); }
+  return {files:deduped, users:users};
+}
+function uaParseFile(df){
+  var events=[], err=null;
+  try{
+    if(/\.csv$/i.test(df.path)){ var ds=loadCsv(df.path);
+      for(var i=0;i<ds.rows.length;i++) events.push(uaRowToEvent(ds.rows[i], df.category, baseName(df.path), df.user)); }
+    else if(/\.json$/i.test(df.path)){ var text=trimStr(readUtf8(df.path)); if(!text) return {events:events, err:null};
+      var data; try{ data=JSON.parse(text); }catch(e){ data=[]; var lines=text.split(/\r?\n/);
+        for(var l=0;l<lines.length;l++){ var ln=trimStr(lines[l]); if(ln){ try{ data.push(JSON.parse(ln)); }catch(e2){} } } }
+      if(data && !(data instanceof Array) && typeof data==="object") data=[data];
+      if(data instanceof Array){ for(var dd=0;dd<data.length;dd++){ if(data[dd] && typeof data[dd]==="object") events.push(uaRowToEvent(data[dd], df.category, baseName(df.path), df.user)); } } }
+  }catch(ee){ err=baseName(df.path)+": "+ee.message; }
+  return {events:events, err:err};
+}
+function uaParseDataset(root, restrictUser){
+  var disc=uaDiscover(root), files=disc.files, users=disc.users, events=[], errors=[];
+  var restrictLc=restrictUser?lc(restrictUser):"", prefix=restrictLc?restrictLc.split("@")[0]:"";
+  for(var i=0;i<files.length;i++){ var df=files[i];
+    if(restrictUser && df.user && df.user!==restrictUser) continue;
+    var r=uaParseFile(df); if(r.err) errors.push(r.err); var evs=r.events;
+    if(restrictUser && !df.user){ var kept=[];
+      for(var e=0;e<evs.length;e++){ var eu=lc(evs[e].user||"");
+        if(!eu) kept.push(evs[e]); else if(eu===restrictLc) kept.push(evs[e]); else if(prefix && eu.indexOf(prefix)>=0) kept.push(evs[e]); }
+      evs=kept; }
+    for(var k=0;k<evs.length;k++) events.push(evs[k]);
+  }
+  events.sort(function(a,b){ var x=(a.ts==null?8.64e15:a.ts), y=(b.ts==null?8.64e15:b.ts); return x-y; });
+  return {files:files, users:users, events:events, errors:errors};
+}
+function uaFilterRange(events, from, to){
+  if(from==null && to==null) return events;
+  var out=[]; for(var i=0;i<events.length;i++){ var e=events[i]; if(e.ts==null) continue;
+    if(from!=null && e.ts<from) continue; if(to!=null && e.ts>to) continue; out.push(e); }
+  return out;
+}
+function uaExtractIocs(events){
+  var types=["IP","OWA Session","Correlation","User Agent","Client App"], buckets={};
+  for(var t=0;t<types.length;t++) buckets[types[t]]={};
+  function add(type,val,e){ if(!val) return; if(!buckets[type][val]) buckets[type][val]=[]; buckets[type][val].push(e); }
+  for(var i=0;i<events.length;i++){ var e=events[i]; add("IP",e.ip,e); add("OWA Session",e.owa_session_id,e); add("Correlation",e.correlation_id,e); add("User Agent",e.user_agent,e); add("Client App",e.client_app,e); }
+  var out=[];
+  for(var ti=0;ti<types.length;ti++){ var type=types[ti], b=buckets[type];
+    for(var val in b){ if(!b.hasOwnProperty(val)) continue; var evs=b[val], minMs=null,maxMs=null,users={},ops={};
+      for(var k=0;k<evs.length;k++){ var ev=evs[k]; if(ev.ts!=null){ if(minMs==null||ev.ts<minMs)minMs=ev.ts; if(maxMs==null||ev.ts>maxMs)maxMs=ev.ts; } if(ev.user)users[ev.user]=1; if(ev.operation)ops[ev.operation]=(ops[ev.operation]||0)+1; }
+      var ulist=keysOf(users), oparr=[]; for(var o in ops){ if(ops.hasOwnProperty(o)) oparr.push([o,ops[o]]); }
+      oparr.sort(function(a,b){ return b[1]-a[1]; }); var topops=[]; for(var oi=0;oi<oparr.length&&oi<3;oi++) topops.push(oparr[oi][0]+" ("+oparr[oi][1]+")");
+      out.push({type:type,value:val,count:evs.length,first_seen:(minMs!=null?msToStr(minMs):""),last_seen:(maxMs!=null?msToStr(maxMs):""),
+        users_count:ulist.length,users:ulist.slice(0,3).join(", ")+(ulist.length>3?(" (+"+(ulist.length-3)+")"):""),top_ops:topops.join(", "),cross_user:(ulist.length>1?"YES":"")});
+    } }
+  out.sort(function(a,b){ var ca=(a.users_count<2)?1:0, cb=(b.users_count<2)?1:0; if(ca!==cb) return ca-cb; if(a.type!==b.type) return a.type<b.type?-1:1; return b.count-a.count; });
+  return out;
+}
+function uaCrossUser(events){
+  var byIp={}, bySess={};
+  for(var i=0;i<events.length;i++){ var e=events[i]; if(e.user && e.ip){ if(!byIp[e.ip]) byIp[e.ip]={}; byIp[e.ip][e.user]=1; }
+    if(e.user && e.owa_session_id){ if(!bySess[e.owa_session_id]) bySess[e.owa_session_id]={}; bySess[e.owa_session_id][e.user]=1; } }
+  var rows=[];
+  for(var ip in byIp){ if(byIp.hasOwnProperty(ip) && cntOf(byIp[ip])>1) rows.push({type:"IP",value:ip,users:keysOf(byIp[ip])}); }
+  for(var sid in bySess){ if(bySess.hasOwnProperty(sid) && cntOf(bySess[sid])>1) rows.push({type:"OWA Session",value:sid,users:keysOf(bySess[sid])}); }
+  return rows;
+}
+function uaDetectReplays(events){
+  var by={}; for(var i=0;i<events.length;i++){ var e=events[i], sid=e.owa_session_id; if(!sid) continue;
+    if(!by[sid]) by[sid]={ips:{},oss:{},brs:{}}; if(e.ip)by[sid].ips[e.ip]=1; if(e.os_name)by[sid].oss[e.os_name]=1; if(e.browser)by[sid].brs[e.browser]=1; }
+  var rep={}; for(var s in by){ if(!by.hasOwnProperty(s)) continue; if(cntOf(by[s].ips)>1||cntOf(by[s].oss)>1||cntOf(by[s].brs)>1) rep[s]=1; }
+  return rep;
+}
+function uaSessions(events){
+  var g={}; for(var i=0;i<events.length;i++){ var e=events[i]; if(!e.owa_session_id) continue; if(!g[e.owa_session_id]) g[e.owa_session_id]=[]; g[e.owa_session_id].push(e); }
+  var out=[];
+  for(var sid in g){ if(!g.hasOwnProperty(sid)) continue; var evs=g[sid], minMs=null,maxMs=null,ips={},oss={},brs={},users={},ops={};
+    for(var k=0;k<evs.length;k++){ var e=evs[k]; if(e.ts!=null){ if(minMs==null||e.ts<minMs)minMs=e.ts; if(maxMs==null||e.ts>maxMs)maxMs=e.ts; }
+      if(e.ip)ips[e.ip]=1; if(e.os_name)oss[e.os_name]=1; if(e.browser)brs[e.browser]=1; if(e.user)users[e.user]=1; if(e.operation)ops[e.operation]=1; }
+    var ipa=keysOf(ips),osa=keysOf(oss),bra=keysOf(brs),usa=keysOf(users),opa=keysOf(ops);
+    var replay=(ipa.length>1||osa.length>1||bra.length>1);
+    // AiTM signature (high-confidence): the same OWA session token used from >1 OS AND >1 browser
+    // — that's the real "mismatched tunnel/browser/OS" tell, far more specific than multi-IP alone.
+    var aitm=(osa.length>1 && bra.length>1);
+    out.push({owa_session:sid,first:(minMs!=null?msToStr(minMs):""),last:(maxMs!=null?msToStr(maxMs):""),events:evs.length,ip_n:ipa.length,os_n:osa.length,br_n:bra.length,user_n:usa.length,
+      ips:ipa.slice(0,6).join(", ")+(ipa.length>6?(" (+"+(ipa.length-6)+")"):""),oss:osa.join(", "),browsers:bra.join(", "),
+      users:usa.slice(0,4).join(", ")+(usa.length>4?(" (+"+(usa.length-4)+")"):""),ops:opa.slice(0,6).join(", ")+(opa.length>6?(" (+"+(opa.length-6)+")"):""),replay:replay,aitm:aitm});
+  }
+  // AiTM sessions first, then broader replay, then by device diversity (OS+browser), then IPs, then volume
+  out.sort(function(a,b){
+    var aa=a.aitm?0:1, ab=b.aitm?0:1; if(aa!==ab) return aa-ab;
+    var ra=a.replay?0:1, rb=b.replay?0:1; if(ra!==rb) return ra-rb;
+    var da=a.os_n+a.br_n, db=b.os_n+b.br_n; if(da!==db) return db-da;
+    if(a.ip_n!==b.ip_n) return b.ip_n-a.ip_n;
+    return b.events-a.events;
+  });
+  return out;
+}
+function uaPickCol(raw, cols){ for(var i=0;i<cols.length;i++){ var v=raw[cols[i]]; if(v!=null && trimStr(String(v))!=="") return trimStr(String(v)); } return ""; }
+function uaSplitAttachments(blob){ var out=[]; if(!blob) return out; var parts=String(blob).split(";");
+  for(var i=0;i<parts.length;i++){ var part=trimStr(parts[i]); if(!part) continue; var m=part.match(/^(.+?)\s*\((\d+)\s*b?\)\s*$/i);
+    if(m) out.push([trimStr(m[1]),m[2]]); else out.push([part,""]); } return out; }
+function uaExtractAttachments(events){
+  var out=[];
+  for(var i=0;i<events.length;i++){ var e=events[i], raw=e.raw||{};
+    var att=uaPickCol(raw,UA_ATT_COLS), subject=uaPickCol(raw,UA_SUBJ_COLS), imid=uaPickCol(raw,UA_IMID_COLS), itemId=uaPickCol(raw,UA_ITEMID_COLS);
+    if(!att||!subject||!imid||!itemId){ var audit=raw["AuditData"]||raw["auditData"], inner=null;
+      if(audit && typeof audit==="string"){ try{ inner=JSON.parse(audit); }catch(er){} }
+      if(inner && typeof inner==="object" && !(inner instanceof Array)){ var item=inner.Item;
+        if(item && typeof item==="object"){ if(!att)att=String(item.Attachments||item.AttachmentNames||""); if(!subject)subject=String(item.Subject||""); if(!imid)imid=String(item.InternetMessageId||""); if(!itemId)itemId=String(item.Id||item.ImmutableId||""); }
+        if(!att){ var af=inner.AffectedItems; if(af instanceof Array){ var names=[]; for(var a=0;a<af.length;a++){ var en=af[a]; if(en&&typeof en==="object"){ var aa=en.Attachments||en.AttachmentNames; if(aa) names.push(String(aa)); } } if(names.length) att=names.join("; "); } } } }
+    if(!att) continue;
+    var pairs=uaSplitAttachments(att);
+    for(var p=0;p<pairs.length;p++){ out.push({timestamp:e.timestamp,ts:e.ts,operation:e.operation,user:e.user,ip:e.ip,owa_session:e.owa_session_id,
+      subject:String(subject).substring(0,140),attachment:String(pairs[p][0]).substring(0,140),size:pairs[p][1],imid:String(imid).substring(0,100),item_id:String(itemId).substring(0,48),source:e.source_file,ev:e}); }
+  }
+  out.sort(function(a,b){ var x=(a.ts==null?8.64e15:a.ts), y=(b.ts==null?8.64e15:b.ts); return x-y; });
+  return out;
+}
+function uaMakeTagger(iocs, allowed, replays){
+  return function(e){
+    if(e.ip && allowed[lc(e.ip)]) return "allowed_ip";
+    if(e.owa_session_id && replays[e.owa_session_id]) return "session_replay";
+    if(iocs.length){ var parts=[e.ip,e.owa_session_id,e.correlation_id,e.user_agent,e.client_app,e.user,e.operation,e.obj], joined="";
+      for(var p=0;p<parts.length;p++){ if(parts[p]) joined+=" "+lc(parts[p]); }
+      for(var i=0;i<iocs.length;i++){ if(iocs[i] && joined.indexOf(iocs[i])>=0) return "ioc_match"; } }
+    var op=lc(e.operation), st=lc(e.status);
+    // failed->success "spray landing" (B8): a success event on an IP that a stolen/sprayed
+    // (ip,user) pair previously failed on. Fires on the success events of flagged pairs only.
+    if(e.ip && UA_SPRAY[e.ip] && st.indexOf("succ")>=0 && e.category==="auth") return "spray";
+    if(st.indexOf("fail")>=0||st.indexOf("error")>=0||op.indexOf("fail")>=0) return "fail";
+    // scripted / legacy-auth client (A4): non-interactive tooling or basic-auth surfaces
+    if(uaIsScripted(e)) return "scripted";
+    for(var s=0;s<UA_SENSITIVE.length;s++){ if(op.indexOf(UA_SENSITIVE[s])>=0) return "sensitive"; }
+    for(var dd=0;dd<UA_DELETE.length;dd++){ if(op.indexOf(UA_DELETE[dd])>=0) return "delete"; }
+    return "";
+  };
+}
+/* A4: scripted-client / legacy-auth classifier — any tooling substring in user_agent OR
+   client_app, or a legacy-auth surface in client_app (Other clients / POP3 / IMAP4 / SMTP AUTH). */
+function uaIsScripted(e){
+  var ua=lc(e.user_agent||""), app=lc(e.client_app||"");
+  for(var i=0;i<UA_SCRIPTED_UA.length;i++){ var t=UA_SCRIPTED_UA[i]; if(ua.indexOf(t)>=0||app.indexOf(t)>=0) return true; }
+  for(var j=0;j<UA_LEGACY_APP.length;j++){ if(app.indexOf(UA_LEGACY_APP[j])>=0) return true; }
+  return false;
+}
+/* B8: per-(ip,user) failed->success landing. UA_SPRAY[ip]=count of flagged pairs; UA_SPRAY_PAIRS
+   drives the Overview line. A pair fires when its earliest fail precedes any later success. */
+function uaComputeSpray(events){
+  UA_SPRAY={}; UA_SPRAY_PAIRS=[];
+  var byPair={};
+  for(var i=0;i<events.length;i++){ var e=events[i]; if(!e.ip||!e.user||e.ts==null) continue;
+    var st=lc(e.status||""), op=lc(e.operation||"");
+    var isFail=(st.indexOf("fail")>=0||st.indexOf("error")>=0);
+    var isSucc=(!isFail && (st.indexOf("succ")>=0 || (op.indexOf("userloggedin")>=0 && st.indexOf("fail")<0 && st.indexOf("error")<0)));
+    if(!isFail && !isSucc) continue;
+    var key=e.ip+"|"+e.user, pr=byPair[key]; if(!pr){ pr={ip:e.ip,user:e.user,failMin:null,succMax:null}; byPair[key]=pr; }
+    if(isFail){ if(pr.failMin==null||e.ts<pr.failMin) pr.failMin=e.ts; }
+    if(isSucc){ if(pr.succMax==null||e.ts>pr.succMax) pr.succMax=e.ts; }
+  }
+  for(var k in byPair){ if(!byPair.hasOwnProperty(k)) continue; var p=byPair[k];
+    if(p.failMin!=null && p.succMax!=null && p.succMax>p.failMin){
+      UA_SPRAY[p.ip]=(UA_SPRAY[p.ip]||0)+1; UA_SPRAY_PAIRS.push({ip:p.ip,user:p.user}); } }
+}
+function uaRebuildTagger(){ var iocs=gatherCtx().iocs; UA_REPLAYS=uaDetectReplays(UA.events); uaComputeSpray(UA.events); UA_TAGGER=uaMakeTagger(iocs, UA_ALLOWED, UA_REPLAYS); }
+
+/* ---------- geo (ip-api.com via ServerXMLHTTP; sidecar cache + legacy merge) ---------- */
+function geoCachePath(){ var d=htaFolder(); return d?(d+"\\HawkTriage-Wrapper.geocache.json"):""; }
+function geoLoadCache(){
+  try{ var p=geoCachePath(); if(p && fileExists(p)){ var o=JSON.parse(readUtf8(p)); if(o && typeof o==="object") UA_GEO=o; } }catch(e){}
+  try{ var home=userProfile(); if(home){ var lp=home+"\\.hawk_triage_geo_cache.json"; if(fileExists(lp)){ var o2=JSON.parse(readUtf8(lp)); for(var k in o2){ if(o2.hasOwnProperty(k) && !UA_GEO[k]) UA_GEO[k]=o2[k]; } } } }catch(e2){}
+}
+function geoSaveCache(){ try{ writeUtf8(geoCachePath(), JSON.stringify(UA_GEO)); }catch(e){} }
+function geoIsPrivate(ip){
+  if(!ip) return true;
+  if(ip.indexOf(":")>=0){ var l=lc(ip); return l.indexOf("fe80")===0||l.indexOf("fc")===0||l.indexOf("fd")===0||l.indexOf("::1")===0; }
+  var m=ip.match(/^(\d+)\.(\d+)\.(\d+)\.(\d+)$/); if(!m) return false;
+  var a=+m[1], b=+m[2];
+  return (a===10||(a===172&&b>=16&&b<=31)||(a===192&&b===168)||a===127||a===0||(a===169&&b===254));
+}
+/* B7 schema change: lat/lon requested + stored (numeric). Cache entries WITHOUT numeric lat/lon
+   stay valid for display but are "not usable for travel" — pass force=true to re-fetch them
+   (only the travel compute path does). Private IPs never get coordinates. */
+function geoHasLatLon(g){ return !!(g && typeof g.lat==="number" && typeof g.lon==="number"); }
+function geoLookup(ip, force){
+  if(!force && UA_GEO[ip]) return UA_GEO[ip];
+  var res;
+  if(geoIsPrivate(ip)){ res=UA_GEO[ip]||{country:"Private/RFC1918",city:"",as:"",isp:"",org:""}; }
+  else{ try{ var x=new ActiveXObject("MSXML2.ServerXMLHTTP.6.0"); x.setTimeouts(2000,3000,4000,4000);
+      x.open("GET","http://ip-api.com/json/"+ip+"?fields=status,country,regionName,city,isp,org,as,lat,lon",false); x.send();
+      if(x.status===200){ var d=JSON.parse(x.responseText+"");
+        if(d.status==="success"){ res={country:d.country||"",region:d.regionName||"",city:d.city||"",isp:d.isp||"",org:d.org||"",as:d["as"]||""};
+          if(typeof d.lat==="number") res.lat=d.lat; if(typeof d.lon==="number") res.lon=d.lon; }
+        else res={country:"lookup failed",city:"",as:"",isp:"",org:""}; }
+      else res={country:"lookup failed",city:"",as:"",isp:"",org:""};
+    }catch(e){ res={country:"no network",city:"",as:"",isp:"",org:""}; }
+    // a forced re-fetch that failed must not clobber an existing display-quality entry
+    if(force && UA_GEO[ip] && !geoHasLatLon(res) && (res.country==="lookup failed"||res.country==="no network")) res=UA_GEO[ip];
+  }
+  UA_GEO[ip]=res; return res;
+}
+/* B9b: throttle-queue. Every un-cached public IP is looked up ONE per 1600 ms (~37/min, safely
+   under ip-api's 45/min free cap) via a setTimeout chain — no total-IP cap, the queue just takes
+   longer. Private IPs are resolved instantly up-front (no network). A second click while a run is
+   in flight is a no-op. Cache is flushed every 10 lookups and at the end; Indicators re-renders. */
+function uaEnrich(){
+  if(!UA_LOADED){ setStatus("Load user activity first","err"); return; }
+  if(UA_GEO_RUNNING){ setStatus("Geo lookup already running — let it finish.","muted"); return; }
+  var ips={}; for(var i=0;i<UA.events.length;i++){ var ip=UA.events[i].ip; if(ip) ips[ip]=1; }
+  var list=keysOf(ips), queue=[], priv=0;
+  for(var j=0;j<list.length;j++){ var v=list[j]; if(UA_GEO[v]) continue;
+    if(geoIsPrivate(v)){ geoLookup(v); priv++; } else queue.push(v); }
+  if(!queue.length){ geoSaveCache(); setStatus("Geo cache already covers every public IP ("+priv+" private resolved).","ok"); if(UA_TAB==="indicators") uaRenderActive(); return; }
+  uaEnrichStart(queue, false, null,
+    "Geo-enriching "+queue.length+" public IP(s) at ~1 per 1.6 s (this may take a while — leave the tab open)…");
+}
+/* shared queue starter — force re-fetches lat/lon-less cache entries (travel path only);
+   onDone fires after the queue drains (used by Compute travel to recompute). */
+function uaEnrichStart(queue, force, onDone, label){
+  UA_GEO_RUNNING=true;
+  var st={queue:queue, idx:0, done:0, force:!!force, onDone:onDone||null};
+  setStatus(label,"muted");
+  window.setTimeout(function(){ uaEnrichStep(st); }, 10);
+}
+function uaEnrichStep(st){
+  if(st.idx>=st.queue.length){
+    geoSaveCache(); UA_GEO_RUNNING=false;
+    setStatus("Geo-enriched "+st.done+" public IP(s); cache: "+geoCachePath(),"ok");
+    if(UA_TAB==="indicators") uaRenderActive();
+    if(st.onDone){ try{ st.onDone(); }catch(eD){} }
+    return;
+  }
+  var ip=st.queue[st.idx]; st.idx++;
+  if(st.force || !UA_GEO[ip]){ try{ geoLookup(ip, st.force); }catch(e){} st.done++; }
+  if(st.done>0 && st.done%10===0) geoSaveCache();
+  try{ $("uaStatus").innerHTML=esc("geo "+st.idx+"/"+st.queue.length+"… ("+ip+")"); }catch(e2){}
+  window.setTimeout(function(){ uaEnrichStep(st); }, 1600);
+}
+
+/* =========================================================================================
+   B7 — IMPOSSIBLE TRAVEL (SPEC-B7). Per user, consecutive distinct-IP pairs whose geographic
+   separation could not be covered in the elapsed time. Complements — does not replace — the
+   session-replay detector: replay catches one cookie on many devices; travel catches one
+   ACCOUNT in two places. View + appendix only (no event-tagger tier — the pair is the finding).
+   ========================================================================================= */
+var TRAVEL_MIN_KM=500, TRAVEL_MAX_KMH=900, TRAVEL_MAX_GAP_H=48, TRAVEL_INSTANT_MIN=5;
+var TRAVEL=null;   // {flagged[],evaluated,supAllowed,supMsft,supAsn,skippedNoGeo,computed}
+function haversineKm(la1,lo1,la2,lo2){
+  var R=6371, rad=Math.PI/180;
+  var dla=(la2-la1)*rad, dlo=(lo2-lo1)*rad;
+  var a=Math.sin(dla/2)*Math.sin(dla/2)+Math.cos(la1*rad)*Math.cos(la2*rad)*Math.sin(dlo/2)*Math.sin(dlo/2);
+  return 2*R*Math.asin(Math.sqrt(a));
+}
+function travAsn(g){ var a=String((g&&g["as"])||""); var m=a.match(/^(AS\d+)/i); return m?m[1].toUpperCase():""; }
+function travOrgIsp(g){ return String((g&&g.org)||"")+" "+String((g&&g.isp)||""); }
+function travIsMsft(g){ return /microsoft/i.test(travOrgIsp(g)); }
+function travIsMobile(g){ return /mobile|wireless|cellular|telstra|optus|vodafone|t-mobile|verizon wireless|at&t mobility/i.test(travOrgIsp(g)); }
+function travGeoCell(g){ if(!g) return ""; var bits=[];
+  if(g.city) bits.push(g.city); if(g.country) bits.push(g.country);
+  var s=bits.join(", "), asn=travAsn(g); return s+(asn?(" ("+asn+")"):""); }
+function travDt(ms){ var min=ms/60000; return (min<90)?(Math.round(min)+"m"):((Math.round(min/6)/10)+"h"); }
+function uaComputeTravel(events){
+  var res={flagged:[], evaluated:0, supAllowed:0, supMsft:0, supAsn:0, skippedNoGeo:0, computed:true};
+  var inclMsft=false, inclAsn=false;
+  try{ inclMsft=!!$("travMsft").checked; inclAsn=!!$("travAsn").checked; }catch(eC){}
+  // per-user (ts,ip) sequences from ALL loaded events (mailbox reads prove presence too),
+  // consecutive duplicate IPs collapsed to the first occurrence
+  var byUser={};
+  for(var i=0;i<events.length;i++){ var e=events[i];
+    if(!e.user||!e.ip||e.ts==null) continue;
+    var seq=byUser[e.user]; if(!seq){ seq=[]; byUser[e.user]=seq; }
+    if(seq.length && seq[seq.length-1].ip===e.ip) continue;
+    seq.push({ts:e.ts, ip:e.ip});
+  }
+  for(var u in byUser){ if(!byUser.hasOwnProperty(u)) continue; var s=byUser[u];
+    for(var k=1;k<s.length;k++){ var A=s[k-1], B=s[k];
+      if(geoIsPrivate(A.ip)||geoIsPrivate(B.ip)) continue;
+      var dt=B.ts-A.ts; if(dt<0) dt=0;
+      if(dt>TRAVEL_MAX_GAP_H*3600000) continue;                       // stale comparison, no signal
+      var gA=UA_GEO[A.ip], gB=UA_GEO[B.ip];
+      if(!geoHasLatLon(gA)||!geoHasLatLon(gB)){ res.skippedNoGeo++; continue; }
+      res.evaluated++;
+      var km=haversineKm(gA.lat,gA.lon,gB.lat,gB.lon);
+      var dtMin=dt/60000, dtH=dt/3600000;
+      var flag=false;
+      if(km>=TRAVEL_MIN_KM){
+        if(dtMin<TRAVEL_INSTANT_MIN) flag=true;                       // instant guard (speed -> inf)
+        else if(km/dtH>TRAVEL_MAX_KMH) flag=true;
+      }
+      if(!flag) continue;
+      // suppression chain — would-flag pairs only, every suppression COUNTED (never silent)
+      if(UA_ALLOWED[lc(A.ip)]||UA_ALLOWED[lc(B.ip)]){ res.supAllowed++; continue; }
+      if(!inclMsft && (travIsMsft(gA)||travIsMsft(gB))){ res.supMsft++; continue; }
+      var aA=travAsn(gA), aB=travAsn(gB);
+      if(!inclAsn && aA && aB && aA===aB){ res.supAsn++; continue; }
+      var kmh=km/((dtH<(1/60))?(1/60):dtH);                           // display floor: 1 minute
+      var mobile=travIsMobile(gA)||travIsMobile(gB);
+      res.flagged.push({user:u, fromTs:A.ts, fromIp:A.ip, fromGeo:travGeoCell(gA),
+        toTs:B.ts, toIp:B.ip, toGeo:travGeoCell(gB), dt:dt, km:Math.round(km), kmh:Math.round(kmh),
+        mobile:mobile, notes:(mobile?"(mobile carrier — CGNAT geo unreliable)":"")});
+    } }
+  // km/h desc; mobile-annotated below clean pairs at equal speed
+  res.flagged.sort(function(a,b){ if(b.kmh!==a.kmh) return b.kmh-a.kmh; return (a.mobile?1:0)-(b.mobile?1:0); });
+  return res;
+}
+function travUpdateAcct(){
+  var el=$("travAcct"); if(!el) return;
+  if(!TRAVEL){ el.innerHTML='Not computed yet &mdash; click "Compute travel".'; return; }
+  el.innerHTML=esc(TRAVEL.flagged.length+" flagged · "+TRAVEL.evaluated+" pairs evaluated · "
+    +TRAVEL.supAllowed+" allowed-IP / "+TRAVEL.supMsft+" Microsoft / "+TRAVEL.supAsn+" same-ASN suppressed · "
+    +TRAVEL.skippedNoGeo+" skipped (no geo — Compute travel fetches missing coordinates)");
+}
+function uaTravelComputeNow(){
+  TRAVEL=uaComputeTravel(UA.events);
+  travUpdateAcct(); uaBuildSubtabs(); uaRenderActive();
+  setStatus("Travel computed: "+TRAVEL.flagged.length+" flagged of "+TRAVEL.evaluated+" evaluated pair(s).","ok");
+}
+function uaTravelCompute(){
+  if(!UA_LOADED){ setStatus("Load user activity first","err"); return; }
+  if(UA_GEO_RUNNING){ setStatus("Geo queue is already running — wait for it, then click Compute travel again.","muted"); return; }
+  var need={}, i;
+  for(i=0;i<UA.events.length;i++){ var e=UA.events[i]; if(!e.user||!e.ip||e.ts==null) continue;
+    if(geoIsPrivate(e.ip)) continue; if(!geoHasLatLon(UA_GEO[e.ip])) need[e.ip]=1; }
+  var list=keysOf(need);
+  if(list.length){ uaEnrichStart(list, true, uaTravelComputeNow,
+      "Travel: fetching lat/lon for "+list.length+" IP(s) at ~1 per 1.6 s — travel computes when the queue drains…"); return; }
+  uaTravelComputeNow();
+}
+function travToggle(){
+  SETTINGS.travel={msft:!!$("travMsft").checked, sameasn:!!$("travAsn").checked};
+  saveSettings();
+  if(TRAVEL && UA_LOADED) uaTravelComputeNow();
+}
+
+/* ---------- allowed-IP watchlist (legacy ~/.hawk_triage_allowed_ips.txt kept as live store) ---------- */
+function allowedPath(){ var h=userProfile(); return h?(h+"\\.hawk_triage_allowed_ips.txt"):""; }
+function allowedLoad(){ UA_ALLOWED={}; try{ var p=allowedPath(); if(p && fileExists(p)){ var parts=String(readUtf8(p)).split(/\r?\n/);
+  for(var i=0;i<parts.length;i++){ var s=trimStr(parts[i]); if(s && s.charAt(0)!=="#") UA_ALLOWED[lc(s)]=1; } } }catch(e){} }
+function allowedSaveFromBox(){ var parts=String($("uaAllowBox").value).split(/[\r\n]+/); UA_ALLOWED={}; var out=[];
+  for(var i=0;i<parts.length;i++){ var s=trimStr(parts[i]); if(s){ UA_ALLOWED[lc(s)]=1; out.push(s); } }
+  try{ var p=allowedPath(); if(p) writeUtf8(p, out.join("\r\n")+"\r\n"); setStatus("Saved "+out.length+" allowed IP(s) to "+p,"ok"); }
+  catch(e){ setStatus("Save allowed IPs failed: "+e.message,"err"); }
+  if(UA_LOADED){ uaRebuildTagger(); uaRenderActive(); }
+}
+
+/* ---------- exports ---------- */
+function uaExportIocsCsv(path, iocs){ var cols=["type","value","count","first_seen","last_seen","users_count","users","top_ops","cross_user"];
+  var lines=[cols.join(",")]; for(var i=0;i<iocs.length;i++){ var r=iocs[i], cells=[];
+    for(var c=0;c<cols.length;c++) cells.push(cq(r[cols[c]])); lines.push(cells.join(",")); }
+  writeUtf8(path, lines.join("\r\n")); }
+function uaExportIocsJsonl(path, iocs){ var lines=[]; for(var i=0;i<iocs.length;i++) lines.push(JSON.stringify(iocs[i])); writeUtf8NoBom(path, lines.join("\n")); }
+function uaExportIocsStix(path, iocs){
+  var now=isoNow(), objs=[];
+  for(var i=0;i<iocs.length;i++){ var r=iocs[i], type=r.type, value=String(r.value||"").replace(/\\/g,"\\\\").replace(/'/g,"\\'"), pattern, name;
+    if(type==="IP"){ pattern=(value.indexOf(".")>=0)?("[ipv4-addr:value = '"+value+"']"):("[ipv6-addr:value = '"+value+"']"); name="IP indicator: "+value; }
+    else if(type==="User Agent"){ pattern="[network-traffic:extensions.'http-request-ext'.request_header.'User-Agent' = '"+value+"']"; name="User-Agent indicator: "+value.substring(0,60); }
+    else continue;
+    var labels=["anomalous-activity"]; if(r.users_count>1) labels.push("cross-user");
+    objs.push({type:"indicator",spec_version:"2.1",id:"indicator--"+uaUuid(),created:now,modified:now,name:name,labels:labels,pattern:pattern,pattern_type:"stix",valid_from:now,
+      description:"Seen "+r.count+" times across "+r.users_count+" user(s). First: "+r.first_seen+"  Last: "+r.last_seen+". Users: "+r.users+". Top ops: "+r.top_ops}); }
+  writeUtf8NoBom(path, JSON.stringify({type:"bundle",id:"bundle--"+uaUuid(),objects:objs}, null, 2));
+}
+function uaExportIocs(fmt){
+  if(!UA_LOADED){ setStatus("Load user activity first","err"); return; }
+  var dir=trimStr($("outDir").value); if(!dir){ setStatus("Set an output directory","err"); return; } ensureDir(dir);
+  var iocs=uaExtractIocs(UA.events), path;
+  if(fmt==="csv"){ path=dir+"\\indicators_"+nowStamp()+".csv"; uaExportIocsCsv(path,iocs); }
+  else if(fmt==="jsonl"){ path=dir+"\\indicators_"+nowStamp()+".jsonl"; uaExportIocsJsonl(path,iocs); }
+  else { path=dir+"\\indicators_"+nowStamp()+".stix.json"; uaExportIocsStix(path,iocs); }
+  setStatus("Exported indicators ("+fmt+") -> "+path,"ok");
+}
+function uaExportTab(){
+  if(!UA_LOADED || UA_TAB==="overview" || UA_TAB==="watch"){ setStatus("Open a data sub-tab first","err"); return; }
+  var dir=trimStr($("outDir").value); if(!dir){ setStatus("Set an output directory","err"); return; } ensureDir(dir);
+  var cols=UA_CURCOLS||[], rows=UA_VIEWROWS||[], lines=[], hd=[];
+  for(var c=0;c<cols.length;c++) hd.push(cq(cols[c])); lines.push(hd.join(","));
+  for(var r=0;r<rows.length;r++){ var out=[]; for(var cc=0;cc<cols.length;cc++) out.push(cq(rows[r].cells[cc])); lines.push(out.join(",")); }
+  var path=dir+"\\ua_"+UA_TAB+"_"+nowStamp()+".csv";
+  try{ writeUtf8(path, lines.join("\r\n")); setStatus("Exported "+rows.length+" rows -> "+path,"ok"); }catch(e){ setStatus("Export failed: "+e.message,"err"); }
+}
+/* A5: merge every Indicators IP pivot into the Setup IOC list (case-insensitive dedup — same
+   merge pattern as loadToolkitIoc), then re-tag so they flag across every sub-tab. */
+function uaAddPivotIocs(){
+  if(!UA_LOADED){ setStatus("Load user activity first","err"); return; }
+  var iocs=uaExtractIocs(UA.events), ips=[];
+  for(var i=0;i<iocs.length;i++){ if(iocs[i].type!=="IP" || !iocs[i].value) continue;
+    // some sources log comma-joined proxy chains in one IP field ("a, b,c:port") — split them the
+    // same way gatherCtx splits the IOC box, else the compound line re-appends on every click
+    var toks=String(iocs[i].value).split(/[,;]+/);
+    for(var tk=0;tk<toks.length;tk++){ var tv=trimStr(toks[tk]); if(tv) ips.push(tv); } }
+  if(!ips.length){ setStatus("No pivot IPs to add.","muted"); return; }
+  var cur=$("iocBox").value, curL={}, cp=String(cur).split(/[\r\n,;]+/);
+  for(var c=0;c<cp.length;c++){ var s=trimStr(cp[c]).toLowerCase(); if(s) curL[s]=1; }
+  var fresh=[], seen={};
+  for(var j=0;j<ips.length;j++){ var lv=lc(ips[j]); if(curL[lv]||seen[lv]) continue; seen[lv]=1; fresh.push(ips[j]); }
+  if(!fresh.length){ setStatus("All "+ips.length+" pivot IP(s) already in the IOC list.","muted"); return; }
+  $("iocBox").value=(trimStr(cur)?(cur.replace(/\s+$/,"")+"\r\n"):"")+fresh.join("\r\n");
+  uaRebuildTagger(); uaRenderActive();
+  setStatus("Added "+fresh.length+" pivot IP(s) to the IOC list ("+ips.length+" pivot IP(s) total).","ok");
+}
+/* A5: copy the current sub-tab (columns + up to 500 rows) as TSV — mirrors copyFlagged. */
+function uaCopyTab(){
+  if(!UA_LOADED || UA_TAB==="overview" || UA_TAB==="watch"){ setStatus("Open a data sub-tab first","err"); return; }
+  var cols=UA_CURCOLS||[], rows=UA_VIEWROWS||[];
+  if(!cols.length){ setStatus("Nothing to copy in this sub-tab","muted"); return; }
+  var out=[cols.join("\t")], lim=(rows.length>500?500:rows.length);
+  for(var r=0;r<lim;r++){ var cells=rows[r].cells, line=[];
+    for(var c2=0;c2<cols.length;c2++){ var v=(cells[c2]==null?"":String(cells[c2])); line.push(v.replace(/[\t\r\n]+/g," ")); }
+    out.push(line.join("\t")); }
+  try{ window.clipboardData.setData("Text", out.join("\r\n")); setStatus("Copied "+lim+" row(s) of "+UA_TAB+" (TSV)","ok"); }
+  catch(e){ setStatus("Copy failed: "+e.message,"err"); }
+}
+/* auto-export for /auto: writes indicators.csv + indicators.stix.json; returns {files,top} */
+function uaAutoExport(hawkRoot){
+  try{
+    var dir=trimStr($("outDir").value); if(!dir) return null; ensureDir(dir);
+    var user=trimStr($("userScope").value)||null;
+    var ds=uaParseDataset(hawkRoot, user);
+    var from=parseTs($("winFrom").value), to=parseTs($("winTo").value);
+    if(to!=null && /^\d{4}-\d{2}-\d{2}$/.test(trimStr($("winTo").value))) to=to+(23*3600+59*60+59)*1000+999;
+    var events=uaFilterRange(ds.events, from, to), iocs=uaExtractIocs(events);
+    uaExportIocsCsv(dir+"\\indicators.csv", iocs);
+    uaExportIocsStix(dir+"\\indicators.stix.json", iocs);
+    var top=[]; for(var i=0;i<iocs.length && top.length<5;i++){ if(iocs[i].cross_user==="YES") top.push(iocs[i].type+" "+iocs[i].value+" ("+iocs[i].users_count+" users)"); }
+    // A6: hand the parsed dataset back so exportMarkdown can build its appendix without re-parsing.
+    return {files:["indicators.csv","indicators.stix.json"], top:top, ua:{events:events, iocs:iocs, sessions:uaSessions(events)}};
+  }catch(e){ appendLog("UA auto-export failed: "+e.message); return null; }
+}
+
+/* ---------- User Activity UI ---------- */
+function uaEventCells(e, timeline){
+  var t=(e.ts!=null)?msToStr(e.ts):e.timestamp, comp="";
+  if(e.is_compliant){ var v=lc(e.is_compliant); comp=(v==="true"||v==="yes"||v==="1")?"Yes":((v==="false"||v==="no"||v==="0")?"No":e.is_compliant); }
+  if(timeline) return [t, String(e.category).substring(0,4), e.operation, e.ip, e.owa_session_id, e.user, e.client_app, e.status, e.source_file];
+  return [t, e.operation, e.ip, e.owa_session_id, e.correlation_id, e.os_name, e.browser, comp, e.user_agent, e.client_app, e.status, e.user, e.obj, e.source_file];
+}
+function uaGridEvents(cat){ var items=[]; for(var i=0;i<UA.events.length;i++){ var e=UA.events[i]; if(e.category!==cat) continue;
+  items.push({cells:uaEventCells(e,false), tag:UA_TAGGER(e), ev:e}); } return {cols:UA_COLS_EVENT, items:items}; }
+function uaGridTimeline(){ var items=[]; for(var i=0;i<UA.events.length;i++){ var e=UA.events[i]; items.push({cells:uaEventCells(e,true), tag:UA_TAGGER(e), ev:e}); } return {cols:UA_COLS_TIMELINE, items:items}; }
+function uaGridSessions(){ var sess=uaSessions(UA.events), items=[];
+  for(var i=0;i<sess.length;i++){ var r=sess[i];
+    items.push({cells:[r.owa_session,(r.aitm?"AITM":(r.replay?"replay":"")),r.events,r.ip_n,r.os_n,r.br_n,r.user_n,r.first,r.last,r.ips,r.oss,r.browsers,r.users,r.ops], tag:(r.replay?"session_replay":""), ev:null}); }
+  return {cols:UA_COLS_SESS, items:items}; }
+function uaGridIndicators(){ var iocs=uaExtractIocs(UA.events), items=[], iocList=gatherCtx().iocs;
+  for(var i=0;i<iocs.length;i++){ var r=iocs[i], country="",city="",asn="",enriched=false;
+    if(r.type==="IP" && UA_GEO[r.value]){ var g=UA_GEO[r.value]; country=g.country||""; city=g.city||""; asn=g["as"]||g.isp||g.org||""; enriched=!!country; }
+    var vlc=lc(r.value), tag="";
+    if(r.type==="IP" && UA_ALLOWED[vlc]) tag="allowed_ip";
+    else{ var hit=false; for(var q=0;q<iocList.length;q++){ if(iocList[q] && vlc.indexOf(iocList[q])>=0){ hit=true; break; } }
+      if(hit) tag="ioc_match"; else if(r.users_count>1) tag="cross_user"; else if(enriched) tag="enriched"; }
+    items.push({cells:[r.type,r.value,r.count,r.cross_user,r.users_count,r.first_seen,r.last_seen,r.users,r.top_ops,country,city,asn], tag:tag, ev:null}); }
+  return {cols:UA_COLS_IOC, items:items}; }
+function uaGridTravel(){ var items=[];
+  if(TRAVEL){ for(var i=0;i<TRAVEL.flagged.length;i++){ var r=TRAVEL.flagged[i];
+    items.push({cells:[r.user, msToStr(r.fromTs), r.fromIp, r.fromGeo, msToStr(r.toTs), r.toIp, r.toGeo,
+      travDt(r.dt), r.km, r.kmh, r.notes], tag:"travel", ev:null}); } }
+  return {cols:UA_COLS_TRAVEL, items:items}; }
+function uaGridAttachments(){ var atts=uaExtractAttachments(UA.events), items=[];
+  for(var i=0;i<atts.length;i++){ var a=atts[i], t=(a.ts!=null)?msToStr(a.ts):a.timestamp;
+    items.push({cells:[t,a.operation,a.ip,a.owa_session,a.user,a.subject,a.attachment,a.size,a.imid,a.item_id,a.source], tag:(a.ev?UA_TAGGER(a.ev):""), ev:a.ev}); }
+  return {cols:UA_COLS_ATT, items:items}; }
+
+function uaRowClass(tag){ if(tag==="allowed_ip") return "r-allow"; if(tag==="session_replay") return "r-replay"; if(tag==="ioc_match") return "r-ioc";
+  if(tag==="spray") return "r-spray"; if(tag==="fail") return "r-fail"; if(tag==="scripted") return "r-script"; if(tag==="travel") return "r-travel";
+  if(tag==="sensitive") return "r-sensitive"; if(tag==="delete") return "r-delete"; if(tag==="cross_user") return "r-cross"; if(tag==="enriched") return "r-enrich"; return ""; }
+function uaRenderGrid(cols, items){
+  UA_CURCOLS=cols;
+  var q=UA_QUERY, view=[];
+  for(var i=0;i<items.length;i++){ var it=items[i];
+    if(q){ if(lc(it.cells.join(" ")).indexOf(q)<0) continue; } view.push(it); }
+  var subs=UA_SORT[UA_TAB];
+  if(subs && subs.k>=0){ var k=subs.k, dir=subs.dir; view=view.slice(0);
+    view.sort(function(a,b){ var x=a.cells[k], y=b.cells[k]; if(isNumStr(x)&&isNumStr(y)) return (parseFloat(x)-parseFloat(y))*dir; x=lc(x);y=lc(y); return x<y?-dir:(x>y?dir:0); }); }
+  var shown=view.length>MAXROWS?MAXROWS:view.length, html="<thead><tr>";
+  for(var c=0;c<cols.length;c++){ var arrow=(subs&&subs.k===c)?(subs.dir>0?" ▲":" ▼"):""; html+='<th data-k="'+c+'">'+esc(cols[c])+arrow+'</th>'; }
+  html+="</tr></thead><tbody>";
+  for(var r=0;r<shown;r++){ var it2=view[r], rc=uaRowClass(it2.tag);
+    html+='<tr data-i="'+r+'"'+(rc?(' class="'+rc+'"'):'')+(it2.ev?' style="cursor:pointer"':'')+'>';
+    for(var cc=0;cc<cols.length;cc++){ var cell=it2.cells[cc]; html+='<td class="'+(cc===0?"first mono":"mono")+'" title="'+esc(String(cell))+'">'+esc(truncCell(cell))+'</td>'; }
+    html+="</tr>"; }
+  html+="</tbody>"; gtbl().innerHTML=html;
+  UA_VIEWROWS=view;
+  $("uaStatus").innerHTML=esc(UA_LOADMSG+"  |  "+view.length+" rows"+(shown<view.length?(" (showing "+shown+")"):"")+" in "+UA_TAB);
+  uaWireHeaders(cols); setupColResize(); applyFreeze();
+}
+function uaWireHeaders(cols){
+  var ths=gtbl().getElementsByTagName("th");
+  for(var i=0;i<ths.length;i++){ ths[i].onclick=function(e){ e=e||window.event; var t=e.target||e.srcElement;
+    if(t && /\bcgrip\b/.test(t.className+"")) return;
+    var k=parseInt(this.getAttribute("data-k"),10), s=UA_SORT[UA_TAB]||{k:-1,dir:1};
+    if(s.k===k) s.dir*=-1; else { s.k=k; s.dir=1; } UA_SORT[UA_TAB]=s; uaRenderActive(); }; }
+}
+function uaRenderDetail(ev){
+  var h='<div class="mono" style="margin-bottom:4px"><b>'+esc(ev.operation||"(event)")+'</b> &middot; '+esc(ev.user||"")+' &middot; '+esc(ev.ip||"")+'</div><div class="dl">';
+  var raw=ev.raw||{}; for(var k in raw){ if(!raw.hasOwnProperty(k)) continue; var v=raw[k]; if(v==null||v==="") continue;
+    h+='<div class="mono"><span class="muted">'+esc(k)+':</span> '+esc(String(v))+'</div>'; }
+  h+='</div>'; $("detBody").innerHTML=h; showEl("detailCard",true);
+}
+function uaRenderOverview(){
+  var ds=UA, s="";
+  s+="Hawk root:    "+ds.root+"\n";
+  s+="User filter:  "+(trimStr($("userScope").value)||"(all users)")+"\n";
+  s+="Files loaded: "+ds.files.length+"\n";
+  s+="Events total: "+ds.allEvents.length+"\n";
+  s+="Events in current date range: "+ds.events.length+(($("winFrom").value||$("winTo").value)?("   ("+($("winFrom").value||"…")+" -> "+($("winTo").value||"…")+")"):"   (no date filter)")+"\n\n";
+  var perCat={}; for(var i=0;i<ds.events.length;i++){ var c=ds.events[i].category; perCat[c]=(perCat[c]||0)+1; }
+  s+="Events by category (in range):\n";
+  var cats=["auth","mailbox","rules","admin"]; for(var ci=0;ci<cats.length;ci++) s+="  "+pad(cats[ci],8)+" "+(perCat[cats[ci]]||0)+"\n";
+  s+="\nEvents by source file (in range):\n";
+  var perFile={}; for(var f=0;f<ds.events.length;f++){ var sf=ds.events[f].source_file; perFile[sf]=(perFile[sf]||0)+1; }
+  var pf=[]; for(var k in perFile){ if(perFile.hasOwnProperty(k)) pf.push([k,perFile[k]]); } pf.sort(function(a,b){return b[1]-a[1];});
+  for(var p=0;p<pf.length;p++) s+="  "+pad(pf[p][0],60)+" "+pf[p][1]+"\n";
+  var atts=uaExtractAttachments(ds.events);
+  if(atts.length){ var uniq={}, totalB=0; for(var a=0;a<atts.length;a++){ if(atts[a].attachment) uniq[atts[a].attachment]=1; var sz=parseInt(atts[a].size,10); if(isFinite(sz)) totalB+=sz; }
+    s+="\nAttachments touched: "+atts.length+" record(s), "+cntOf(uniq)+" unique filename(s), ~"+(totalB/1024/1024).toFixed(1)+" MB total\n"; }
+  var sess=uaSessions(ds.events), aitmN=0, replayN=0;
+  for(var si=0;si<sess.length;si++){ if(sess[si].aitm) aitmN++; else if(sess[si].replay) replayN++; }
+  s+="\nSession-replay candidates: "+aitmN+" AiTM (OS+browser mismatch) + "+replayN+" weaker (multi-IP only), of "+sess.length+" OWA session(s)\n";
+  var sprayIps=keysOf(UA_SPRAY);
+  if(sprayIps.length){ var sp=[]; for(var spi=0;spi<UA_SPRAY_PAIRS.length && sp.length<10;spi++) sp.push(UA_SPRAY_PAIRS[spi].ip+" ("+UA_SPRAY_PAIRS[spi].user+")");
+    s+="Failed->success IPs: "+sprayIps.length+" — "+sp.join(", ")+(UA_SPRAY_PAIRS.length>10?" …":"")+"\n"; }
+  if(TRAVEL && TRAVEL.flagged.length){ var tv=[];
+    for(var tvi=0;tvi<TRAVEL.flagged.length && tvi<3;tvi++){ var tr=TRAVEL.flagged[tvi]; tv.push(tr.user+" "+tr.fromIp+"->"+tr.toIp+" "+tr.kmh+" km/h"); }
+    s+="Impossible-travel pairs: "+TRAVEL.flagged.length+" (top: "+tv.join(", ")+")\n"; }
+  var cu=uaCrossUser(ds.events);
+  if(cu.length){ s+="\nCross-user IOCs: "+cu.length+" (same IP/session across >1 user)\n";
+    for(var r=0;r<cu.length && r<25;r++) s+="  "+pad(cu[r].type,8)+" "+pad(cu[r].value,42)+" users: "+cu[r].users.join(", ")+"\n"; }
+  if(ds.errors.length){ s+="\nParse warnings:\n"; for(var er=0;er<ds.errors.length && er<80;er++) s+="  ! "+ds.errors[er]+"\n"; }
+  $("uaOverview").innerHTML=esc(s);
+  $("uaStatus").innerHTML=esc(UA_LOADMSG);
+}
+function uaBuildSubtabs(){
+  var counts={auth:0,mailbox:0,rules:0,admin:0}; for(var i=0;i<UA.events.length;i++){ var c=UA.events[i].category; if(counts[c]!=null) counts[c]++; }
+  var sessAll=uaSessions(UA.events), aitmN=0; for(var sx=0;sx<sessAll.length;sx++){ if(sessAll[sx].aitm) aitmN++; }
+  var travN=(TRAVEL&&TRAVEL.flagged.length)?(TRAVEL.flagged.length+"!"):"";
+  var defs=[["overview","Overview",""],["auth","Auth",counts.auth],["mailbox","Mailbox",counts.mailbox],["rules","Rules",counts.rules],["admin","Admin",counts.admin],
+            ["timeline","Timeline",UA.events.length],["sessions","Sessions",(aitmN?(aitmN+"!"):"")],["travel","Travel",travN],["indicators","Indicators",""],["attachments","Attachments",""],["watch","Watchlists",""]];
+  var h=""; for(var d=0;d<defs.length;d++){ var bd=defs[d][2];
+    var bdg=(bd!==""&&bd!=null)?(' <span class="bdg'+((""+bd).indexOf("!")>=0?" susp":"")+'">'+bd+'</span>'):"";
+    h+='<span class="tab" data-uatab="'+defs[d][0]+'">'+esc(defs[d][1])+bdg+'</span>'; }
+  $("uaTabs").innerHTML=h;
+  var tabs=$("uaTabs").getElementsByTagName("span");
+  for(var t=0;t<tabs.length;t++){ if(tabs[t].getAttribute("data-uatab")){ tabs[t].onclick=function(){ UA_TAB=this.getAttribute("data-uatab"); UA_QUERY=""; $("uaQ").value=""; uaRenderActive(); }; } }
+  uaHighlightSubtabs();
+}
+function uaHighlightSubtabs(){ var tabs=$("uaTabs").getElementsByTagName("span");
+  for(var i=0;i<tabs.length;i++){ var k=tabs[i].getAttribute("data-uatab"); if(!k) continue; tabs[i].className=(k===UA_TAB)?"tab on":"tab"; } }
+function renderUA(){
+  ACTIVE_TBL="uatbl"; ACTIVE_SCROLL="uaScroll"; ACTIVE_RENDER=uaRenderActive; SUBTAB=UA_TAB;
+  $("uaIocBox").value=$("iocBox").value;
+  $("uaAllowBox").value=keysOf(UA_ALLOWED).join("\r\n");
+  if(!UA_LOADED){ $("uaTabs").innerHTML=""; showEl("uaOverview",false); showEl("uaScroll",false); showEl("uaWatch",false); showEl("uaTravelBar",false); return; }
+  uaBuildSubtabs(); uaRenderActive();
+}
+function uaRenderActive(){
+  ACTIVE_TBL="uatbl"; ACTIVE_SCROLL="uaScroll"; ACTIVE_RENDER=uaRenderActive; SUBTAB=UA_TAB;
+  uaHighlightSubtabs();
+  showEl("uaTravelBar", UA_LOADED && UA_TAB==="travel");
+  if(!UA_LOADED){ showEl("uaOverview",false); showEl("uaScroll",false); showEl("uaWatch",false); return; }
+  uaRebuildTagger();
+  if(UA_TAB==="overview"){ showEl("uaOverview",true); showEl("uaScroll",false); showEl("uaWatch",false); uaRenderOverview(); return; }
+  if(UA_TAB==="watch"){ showEl("uaWatch",true); showEl("uaOverview",false); showEl("uaScroll",false); return; }
+  showEl("uaScroll",true); showEl("uaOverview",false); showEl("uaWatch",false);
+  var g;
+  if(UA_TAB==="auth") g=uaGridEvents("auth");
+  else if(UA_TAB==="mailbox") g=uaGridEvents("mailbox");
+  else if(UA_TAB==="rules") g=uaGridEvents("rules");
+  else if(UA_TAB==="admin") g=uaGridEvents("admin");
+  else if(UA_TAB==="timeline") g=uaGridTimeline();
+  else if(UA_TAB==="sessions") g=uaGridSessions();
+  else if(UA_TAB==="travel"){ g=uaGridTravel(); travUpdateAcct(); }
+  else if(UA_TAB==="indicators") g=uaGridIndicators();
+  else if(UA_TAB==="attachments") g=uaGridAttachments();
+  else g={cols:[],items:[]};
+  uaRenderGrid(g.cols, g.items);
+}
+/* Chunked (per-file) load — parses one file per tick via setTimeout so the window keeps
+   repainting and shows progress instead of one long freeze on a big export (spec §6). The
+   headless /auto path still uses the synchronous uaParseDataset (no UI to block). */
+var UA_LOADING=false;
+/* A2: re-apply / reset the incident window against the already-parsed UA.allEvents — no re-parse.
+   Same parseTs + end-of-day-extension logic as uaLoadStep. */
+function uaWinFromTo(){
+  var from=parseTs($("winFrom").value), to=parseTs($("winTo").value);
+  if(to!=null && /^\d{4}-\d{2}-\d{2}$/.test(trimStr($("winTo").value))) to=to+(23*3600+59*60+59)*1000+999;
+  return {from:from, to:to};
+}
+function uaWindowRefresh(msg){ TRAVEL=null; travUpdateAcct(); uaRebuildTagger(); uaBuildSubtabs(); UA_LOADMSG=msg; setStatus(msg,"ok"); uaRenderActive(); }
+function uaApplyWindow(){
+  if(!UA_LOADED || !UA){ setStatus("Load user activity first","err"); return; }
+  var ft=uaWinFromTo(); UA.events=uaFilterRange(UA.allEvents, ft.from, ft.to);
+  var noWin=(ft.from==null && ft.to==null);
+  uaWindowRefresh("Window applied: "+UA.events.length+" of "+UA.allEvents.length+" event(s) in range"
+    +(noWin?" — NOTE: no incident window set; window heuristics flag broadly":"")
+    +". Users: "+(UA.users.length?UA.users.join(", "):"(none)"));
+}
+function uaResetWindow(){
+  if(!UA_LOADED || !UA){ setStatus("Load user activity first","err"); return; }
+  UA.events=UA.allEvents;
+  uaWindowRefresh("Window reset: showing all "+UA.allEvents.length+" parsed event(s). Users: "+(UA.users.length?UA.users.join(", "):"(none)"));
+}
+function uaLoad(){
+  if(UA_LOADING) return;
+  var hawkRoot=trimStr($("hawkPath").value);
+  if(!hawkRoot || !folderExists(hawkRoot)){ setStatus("Set a valid Hawk folder first","err"); return; }
+  var user=trimStr($("userScope").value)||null;
+  $("uaStatus").innerHTML="Discovering log files…";
+  var disc=uaDiscover(hawkRoot);
+  var restrictLc=user?lc(user):"", prefix=restrictLc?restrictLc.split("@")[0]:"";
+  var files=[]; for(var i=0;i<disc.files.length;i++){ var df=disc.files[i]; if(user && df.user && df.user!==user) continue; files.push(df); }
+  var st={hawkRoot:hawkRoot, user:user, restrictLc:restrictLc, prefix:prefix, files:files, users:disc.users, idx:0, events:[], errors:[]};
+  UA_LOADING=true; try{ $("uaLoadBtn").disabled=true; }catch(e){}
+  $("uaStatus").innerHTML="Parsing "+files.length+" file(s)…";
+  window.setTimeout(function(){ uaLoadStep(st); }, 10);
+}
+function uaLoadStep(st){
+  var END=(st.idx+1 < st.files.length)?(st.idx+1):st.files.length;   // one file per tick
+  for(; st.idx<END; st.idx++){ var df=st.files[st.idx];
+    var r=uaParseFile(df); if(r.err) st.errors.push(r.err); var evs=r.events;
+    if(st.user && !df.user){ var kept=[];
+      for(var e=0;e<evs.length;e++){ var eu=lc(evs[e].user||"");
+        if(!eu) kept.push(evs[e]); else if(eu===st.restrictLc) kept.push(evs[e]); else if(st.prefix && eu.indexOf(st.prefix)>=0) kept.push(evs[e]); }
+      evs=kept; }
+    for(var k=0;k<evs.length;k++) st.events.push(evs[k]);
+  }
+  if(st.idx<st.files.length){
+    $("uaStatus").innerHTML=esc("Parsing "+st.idx+"/"+st.files.length+" file(s), "+st.events.length+" event(s)… ("+baseName(st.files[st.idx].path)+")");
+    window.setTimeout(function(){ uaLoadStep(st); }, 5); return;
+  }
+  st.events.sort(function(a,b){ var x=(a.ts==null?8.64e15:a.ts), y=(b.ts==null?8.64e15:b.ts); return x-y; });
+  var from=parseTs($("winFrom").value), to=parseTs($("winTo").value);
+  if(to!=null && /^\d{4}-\d{2}-\d{2}$/.test(trimStr($("winTo").value))) to=to+(23*3600+59*60+59)*1000+999;
+  var events=uaFilterRange(st.events, from, to);
+  UA={root:st.hawkRoot, files:st.files, users:st.users, errors:st.errors, events:events, allEvents:st.events};
+  UA_LOADED=true; UA_LOADING=false; try{ $("uaLoadBtn").disabled=false; }catch(e){}
+  TRAVEL=null; travUpdateAcct();   // travel results are per-event-set — recompute after a (re)load
+  uaRebuildTagger();
+  var noWin=(from==null && to==null);
+  UA_LOADMSG="Loaded "+st.files.length+" file(s), "+st.events.length+" event(s) ("+events.length+" in window)."
+    +(noWin?" NOTE: no incident window set; window heuristics flag broadly.":"")
+    +" Users: "+(st.users.length?st.users.join(", "):"(none)");
+  setStatus(UA_LOADMSG,"ok");
+  uaBuildSubtabs(); uaRenderActive();
+}
+
+/* =========================================================================================
+   PHASE 3 — IOC SWEEP (ported from src/Hawk_Triage_IOC_Search_Tool.py, minus pandas + minus XLSX)
+   Generic recursive substring sweep over CSV / JSON(JSONL/NDJSON) / TXT(log). Reuses the shared
+   RFC-4180 parser and the Setup IOC list. Filtered/Flagged export to a mirrored _threat_filtered
+   tree + consolidated all_hits.csv. The backstop for anything the structured checks miss.
+   ========================================================================================= */
+var SW_ALL=[];          // every FileHit scanned
+var SW_RESULTS=[];      // FileHits with matched>0 (displayed)
+var SW_VIEW=[];         // current filtered/sorted view
+var SW_SORT={k:-1,dir:1};
+var SW_IOCS_ORIG=[], SW_IOCS_LOWER=[];
+var SW_PREVIEW_CAP=50, SW_SNIPPET=200;
+var SW_SCANNING=false;  // chunked-scan guard (B9a)
+
+function swExtLc(p){ var i=String(p).lastIndexOf("."); return i>=0?lc(p.substring(i)):""; }
+function swRelPath(root, p){ var r=String(root).replace(/[\\\/]+$/,"");
+  if(lc(p).indexOf(lc(r))===0){ var s=p.substring(r.length).replace(/^[\\\/]+/,""); return s||baseName(p); } return baseName(p); }
+function swExts(){ var exts={};
+  if($("swCsv").checked) exts[".csv"]="csv";
+  if($("swJson").checked){ exts[".json"]="json"; exts[".jsonl"]="json"; exts[".ndjson"]="json"; }
+  if($("swTxt").checked){ exts[".txt"]="txt"; exts[".log"]="txt"; }
+  return exts;
+}
+function swDiscover(root, exts, recursive){
+  var files=[];
+  if(recursive){ var all=[]; uaWalk(root, all);
+    for(var i=0;i<all.length;i++){ var e=swExtLc(all[i]); if(exts[e]) files.push({path:all[i], type:exts[e]}); } }
+  else { try{ var fso=new ActiveXObject("Scripting.FileSystemObject"); var en=new Enumerator(fso.GetFolder(root).Files);
+    for(; !en.atEnd(); en.moveNext()){ var p=en.item().Path+""; var e2=swExtLc(p); if(exts[e2]) files.push({path:p, type:exts[e2]}); } }catch(x){} }
+  files.sort(function(a,b){ return lc(a.path)<lc(b.path)?-1:(lc(a.path)>lc(b.path)?1:0); });
+  return files;
+}
+function swJoinRow(row){ var parts=[]; for(var k in row){ if(!row.hasOwnProperty(k)||k==="IOC_Hit") continue; var v=row[k];
+  if(v==null){ continue; } parts.push((typeof v==="object")?JSON.stringify(v):String(v)); } return lc(parts.join(" ␟ ")); }
+function swScanRows(rows, fields, fh){
+  fh.total=rows.length;
+  for(var r=0;r<rows.length;r++){ var row=rows[r]; var joined=swJoinRow(row); var hits=[];
+    for(var i=0;i<SW_IOCS_LOWER.length;i++){ if(SW_IOCS_LOWER[i] && joined.indexOf(SW_IOCS_LOWER[i])>=0){ hits.push(SW_IOCS_ORIG[i]); if(hits.length>=8) break; } }
+    if(hits.length){ fh.matched++;
+      for(var h=0;h<hits.length;h++) fh.perIoc[hits[h]]=(fh.perIoc[hits[h]]||0)+1;
+      row["IOC_Hit"]=hits.join("; ");
+      if(fh.preview.length<SW_PREVIEW_CAP) fh.preview.push({rowNo:r+2, repr:swSnippet(fh,row), hits:hits});
+    } else row["IOC_Hit"]="";
+  }
+  fh.rows=rows; fh.fields=fields;
+}
+function swSnippet(fh, row){
+  if(fh.type==="txt") return String(row.line!=null?row.line:"");
+  var parts=[]; for(var k in row){ if(!row.hasOwnProperty(k)||k==="IOC_Hit") continue; var v=row[k]; parts.push(k+"="+((typeof v==="object")?JSON.stringify(v):String(v))); }
+  var s=parts.join(" | "); return s.length>SW_SNIPPET?s.substring(0,SW_SNIPPET):s;
+}
+function swScanFile(f){
+  var fh={path:f.path, rel:swRelPath(SW_SCANROOT, f.path), type:f.type, total:0, matched:0, perIoc:{}, preview:[], rows:[], fields:[]};
+  try{
+    if(f.type==="csv"){ var ds=loadCsv(f.path); var flds=ds.fieldnames.slice(0); if(!inArray(flds,"IOC_Hit")) flds.push("IOC_Hit"); swScanRows(ds.rows, flds, fh); }
+    else if(f.type==="json"){ var text=trimStr(readUtf8(f.path)); var data=[];
+      if(text){ try{ var d=JSON.parse(text); if(d instanceof Array) data=d; else if(d && typeof d==="object") data=[d]; }
+        catch(e){ var lines=text.split(/\r?\n/); for(var l=0;l<lines.length;l++){ var ln=trimStr(lines[l]); if(ln){ try{ data.push(JSON.parse(ln)); }catch(e2){} } } } }
+      var rows=[]; for(var i=0;i<data.length;i++){ rows.push((data[i] && typeof data[i]==="object" && !(data[i] instanceof Array))?data[i]:{value:data[i]}); }
+      swScanRows(rows, [], fh); }
+    else { // txt
+      var t=readUtf8(f.path), tl=t.split(/\r?\n/), trows=[];
+      for(var n=0;n<tl.length;n++) trows.push({line_no:String(n+1), line:tl[n]});
+      swScanRows(trows, ["line_no","line","IOC_Hit"], fh); }
+  }catch(ex){ fh.error=ex.message; }
+  return fh;
+}
+var SW_SCANROOT="";
+function swScan(){
+  if(SW_SCANNING) return;
+  var root=trimStr($("swPath").value)||trimStr($("hawkPath").value);
+  if(!root || !folderExists(root)){ setStatus("Set a valid scan folder","err"); return; }
+  SW_SCANROOT=root; $("swPath").value=root;
+  var exts=swExts(); var anyExt=false; for(var k in exts){ if(exts.hasOwnProperty(k)){ anyExt=true; break; } }
+  if(!anyExt){ setStatus("Pick at least one file type","err"); return; }
+  // IOC list from Setup (original case + lowercased, deduped)
+  SW_IOCS_ORIG=[]; SW_IOCS_LOWER=[]; var seen={}, parts=String($("iocBox").value).split(/[\r\n]+/);
+  for(var i=0;i<parts.length;i++){ var s=trimStr(parts[i]); if(s && !seen[lc(s)]){ seen[lc(s)]=1; SW_IOCS_ORIG.push(s); SW_IOCS_LOWER.push(lc(s)); } }
+  if(!SW_IOCS_ORIG.length){ setStatus("Add at least one IOC in Setup first","err"); return; }
+  var files=swDiscover(root, exts, $("swRec").checked);
+  if(!files.length){ setStatus("No matching files found under "+root,"muted"); $("swStatus").innerHTML="No matching files."; return; }
+  // size guard (spec §6)
+  var totBytes=0; try{ var fso=new ActiveXObject("Scripting.FileSystemObject"); for(var b=0;b<files.length;b++){ try{ totBytes+=fso.GetFile(files[b].path).Size; }catch(eb){} } }catch(e0){}
+  if(totBytes>200*1024*1024 && !confirm("The selected files total ~"+Math.round(totBytes/1024/1024)+" MB.\n\nScanning may take a while and hold everything in memory. Proceed?")) return;
+  // B9a: chunked — one file per setTimeout tick so the window repaints and shows progress.
+  $("swStatus").innerHTML="Scanning "+files.length+" file(s)…";
+  SW_ALL=[]; SW_RESULTS=[];
+  SW_SCANNING=true; try{ $("swScanBtn").disabled=true; }catch(eb2){}
+  showEl("swDetail",false);
+  var st={files:files, idx:0};
+  window.setTimeout(function(){ swScanStep(st); }, 5);
+}
+function swScanStep(st){
+  if(st.idx<st.files.length){
+    var f=st.files[st.idx]; var fh=swScanFile(f); SW_ALL.push(fh); if(fh.matched>0) SW_RESULTS.push(fh);
+    st.idx++;
+    $("swStatus").innerHTML=esc("Scanning "+st.idx+"/"+st.files.length+" file(s)… ("+baseName(f.path)+")");
+    window.setTimeout(function(){ swScanStep(st); }, 5); return;
+  }
+  SW_RESULTS.sort(function(a,b){ return b.matched-a.matched; });
+  var totHits=0; for(var t=0;t<SW_ALL.length;t++) totHits+=SW_ALL[t].matched;
+  $("swStatus").innerHTML=esc("Scanned "+SW_ALL.length+" file(s) for "+SW_IOCS_ORIG.length+" IOC(s): "+SW_RESULTS.length+" file(s) with hits, "+totHits+" matching row(s).");
+  SW_SCANNING=false; try{ $("swScanBtn").disabled=false; }catch(eb3){}
+  swRender();
+}
+function swRender(){
+  ACTIVE_TBL="swtbl"; ACTIVE_SCROLL="swScroll"; SUBTAB="sw"; ACTIVE_RENDER=swRender;
+  showEl("swScroll", SW_RESULTS.length>0);
+  if(!SW_RESULTS.length){ $("swtbl").innerHTML=""; return; }
+  var q=lc(trimStr($("swQ").value)), view=[];
+  for(var i=0;i<SW_RESULTS.length;i++){ var fh=SW_RESULTS[i]; if(q && lc(fh.rel).indexOf(q)<0) continue; view.push(fh); }
+  var cols=["File","Matched","Total rows","Type","Top IOCs"];
+  if(SW_SORT.k>=0){ var k=SW_SORT.k, dir=SW_SORT.dir; view=view.slice(0);
+    view.sort(function(a,b){ var x=swCell(a,k), y=swCell(b,k); if(isNumStr(x)&&isNumStr(y)) return (parseFloat(x)-parseFloat(y))*dir; x=lc(x);y=lc(y); return x<y?-dir:(x>y?dir:0); }); }
+  var html="<thead><tr>";
+  for(var c=0;c<cols.length;c++){ var arrow=(SW_SORT.k===c)?(SW_SORT.dir>0?" ▲":" ▼"):""; html+='<th data-k="'+c+'">'+esc(cols[c])+arrow+'</th>'; }
+  html+="</tr></thead><tbody>";
+  for(var r=0;r<view.length;r++){ var fh2=view[r];
+    html+='<tr data-i="'+r+'" style="cursor:pointer">';
+    html+='<td class="first mono" title="'+esc(fh2.path)+'">'+esc(fh2.rel)+'</td>';
+    html+='<td class="mono" style="text-align:right">'+esc(fh2.matched)+'</td>';
+    html+='<td class="mono" style="text-align:right">'+esc(fh2.total)+'</td>';
+    html+='<td class="mono">'+esc(fh2.type)+'</td>';
+    html+='<td class="mono">'+esc(swTopIocs(fh2))+'</td>';
+    html+="</tr>";
+  }
+  html+="</tbody>"; $("swtbl").innerHTML=html;
+  SW_VIEW=view;
+  swWireHeaders(cols); setupColResize(); applyFreeze();
+}
+function swCell(fh,k){ if(k===0) return fh.rel; if(k===1) return fh.matched; if(k===2) return fh.total; if(k===3) return fh.type; return swTopIocs(fh); }
+function swTopIocs(fh){ var a=[]; for(var ioc in fh.perIoc){ if(fh.perIoc.hasOwnProperty(ioc)) a.push([ioc,fh.perIoc[ioc]]); }
+  a.sort(function(x,y){ return y[1]-x[1]; }); var out=[]; for(var i=0;i<a.length&&i<4;i++) out.push(a[i][0]+" ("+a[i][1]+")"); return out.join(", "); }
+function swWireHeaders(cols){
+  var ths=$("swtbl").getElementsByTagName("th");
+  for(var i=0;i<ths.length;i++){ ths[i].onclick=function(e){ e=e||window.event; var t=e.target||e.srcElement;
+    if(t && /\bcgrip\b/.test(t.className+"")) return;
+    var k=parseInt(this.getAttribute("data-k"),10);
+    if(SW_SORT.k===k) SW_SORT.dir*=-1; else { SW_SORT.k=k; SW_SORT.dir=1; } swRender(); }; }
+}
+function swFileDetail(fh){
+  var h='<div class="mono" style="margin-bottom:6px"><b>'+esc(fh.rel)+'</b> &middot; '+fh.matched+' / '+fh.total+' rows matched &middot; '+esc(fh.type)+'</div>';
+  h+='<h3>Per-IOC breakdown</h3><div class="dl" style="max-height:120px">';
+  var a=[]; for(var ioc in fh.perIoc){ if(fh.perIoc.hasOwnProperty(ioc)) a.push([ioc,fh.perIoc[ioc]]); } a.sort(function(x,y){ return y[1]-x[1]; });
+  if(!a.length) h+='<div class="muted">(none)</div>'; else for(var i=0;i<a.length;i++) h+='<div class="mono"><span class="fl fl-ioc">'+esc(a[i][0])+'</span> '+a[i][1]+' row(s)</div>';
+  h+='</div><h3>Hit preview (first '+SW_PREVIEW_CAP+' matching rows)</h3><div class="dl">';
+  if(!fh.preview.length) h+='<div class="muted">(no preview rows)</div>';
+  else for(var p=0;p<fh.preview.length;p++){ var pr=fh.preview[p];
+    h+='<div class="mono" style="color:#ff9b9b">row '+pr.rowNo+'  [IOCs: '+esc(pr.hits.join(", "))+']</div><div class="mono" style="margin-bottom:4px">&nbsp;&nbsp;'+esc(pr.repr)+'</div>'; }
+  h+='</div>';
+  $("swDetBody").innerHTML=h; showEl("swDetail",true);
+}
+function renderSW(){
+  ACTIVE_TBL="swtbl"; ACTIVE_SCROLL="swScroll"; SUBTAB="sw"; ACTIVE_RENDER=swRender;
+  if(!trimStr($("swPath").value)) $("swPath").value=trimStr($("hawkPath").value);
+  swRender();
+}
+/* ---------- export (filtered / flagged) ---------- */
+function swExport(mode){
+  if(SW_SCANNING){ setStatus("Scan still running — wait for it to finish before exporting.","err"); return; }
+  if(!SW_RESULTS.length){ setStatus("Nothing to export — run a scan first","err"); return; }
+  var dir=trimStr($("outDir").value); if(!dir){ setStatus("Set an output directory","err"); return; }
+  var outRoot=dir+"\\ioc_sweep_"+nowStamp(); ensureDir(outRoot);
+  var summary=[], written=0;
+  for(var i=0;i<SW_RESULTS.length;i++){ var fh=SW_RESULTS[i];
+    var ext=swExtLc(fh.path); var outPath=outRoot+"\\"+fh.rel; var slash=outPath.lastIndexOf("\\");
+    var stem=stemOf(fh.path); var outDirPart=(slash>=0)?outPath.substring(0,slash):outRoot;
+    ensureDir(outDirPart);
+    var target=outDirPart+"\\"+stem+"_threat_filtered"+ext;
+    var outRows=[]; for(var r=0;r<fh.rows.length;r++){ if(mode==="flagged" || fh.rows[r]["IOC_Hit"]) outRows.push(fh.rows[r]); }
+    try{
+      if(fh.type==="csv"){ var lines=[]; var hd=[]; for(var c=0;c<fh.fields.length;c++) hd.push(cq(fh.fields[c])); lines.push(hd.join(","));
+        for(var rr=0;rr<outRows.length;rr++){ var cells=[]; for(var cc=0;cc<fh.fields.length;cc++){ var v=outRows[rr][fh.fields[cc]]; cells.push(cq(v==null?"":v)); } lines.push(cells.join(",")); }
+        writeUtf8(target, lines.join("\r\n")); }
+      else if(fh.type==="json"){ target=outDirPart+"\\"+stem+"_threat_filtered.jsonl"; var jl=[];
+        for(var j=0;j<outRows.length;j++) jl.push(JSON.stringify(outRows[j])); writeUtf8NoBom(target, jl.join("\n")); }
+      else { var tl=[]; for(var t=0;t<outRows.length;t++){ var prefix=(mode==="flagged" && outRows[t]["IOC_Hit"])?("[HIT: "+outRows[t]["IOC_Hit"]+"] "):""; tl.push(prefix+String(outRows[t].line!=null?outRows[t].line:"")); }
+        writeUtf8(target, tl.join("\r\n")); }
+      written++;
+    }catch(ew){ appendLog("IOC sweep: failed to write "+target+": "+ew.message); continue; }
+    // consolidated summary: only actually-matched rows
+    for(var m=0;m<fh.rows.length;m++){ var row=fh.rows[m]; if(!row["IOC_Hit"]) continue;
+      summary.push({source_file:fh.rel, row_number:(m+2), matched_iocs:row["IOC_Hit"], snippet:swSnippet(fh,row)}); }
+  }
+  var allHits=outRoot+"\\all_hits.csv";
+  var sl=["source_file,row_number,matched_iocs,snippet"];
+  for(var s=0;s<summary.length;s++){ sl.push([cq(summary[s].source_file),cq(summary[s].row_number),cq(summary[s].matched_iocs),cq(summary[s].snippet)].join(",")); }
+  try{ writeUtf8(allHits, sl.join("\r\n")); }catch(ea){ appendLog("IOC sweep: failed to write all_hits.csv: "+ea.message); }
+  setStatus(mode+" export: "+written+" file(s) + all_hits.csv ("+summary.length+" hit rows) -> "+outRoot,"ok");
+  appendLog("IOC sweep "+mode+" export -> "+outRoot+" ("+written+" files, "+summary.length+" hit rows)");
+}
+
+/* ======================= CLI / self-update / help / init ================= */
+/* HTA:APPLICATION.commandLine is UNDEFINED in IE=edge — recover it from WMI (family). */
+function getCommandLine(){
+  try{ var cl=hawkHta.commandLine+""; if(cl && cl!=="undefined") return cl; }catch(e){}
+  try{
+    var lp=decodeURIComponent(location.pathname+"").replace(/^\//,"").replace(/\//g,"\\");
+    var fn=lp.substring(lp.lastIndexOf("\\")+1).toLowerCase(); if(!fn) return "";
+    var loc=new ActiveXObject("WbemScripting.SWbemLocator"), svc=loc.ConnectServer(".","root\\cimv2");
+    var q=svc.ExecQuery("SELECT CommandLine,CreationDate FROM Win32_Process WHERE Name='mshta.exe'");
+    var best="", bestDate="", en=new Enumerator(q);
+    for(; !en.atEnd(); en.moveNext()){ var pr=en.item(); var pcl=(pr.CommandLine==null?"":pr.CommandLine+"");
+      if(pcl.toLowerCase().indexOf(fn)<0) continue; var cd=(pr.CreationDate==null?"":pr.CreationDate+"");
+      if(!best || cd>bestDate){ best=pcl; bestDate=cd; } }
+    return best;
+  }catch(e2){}
+  return "";
+}
+function tokenizeCmdTail(){ var cl=getCommandLine(); if(!cl) return [];
+  var m=cl.match(/\.hta"?/i); var tail=m?cl.substring(m.index+m[0].length):cl;
+  var toks=[],i=0,n=tail.length,cur="",inq=false;
+  while(i<n){ var c=tail.charAt(i);
+    if(inq){ if(c==='"'){inq=false;} else cur+=c; i++; continue; }
+    if(c==='"'){ inq=true; i++; continue; }
+    if(c===' '||c==='\t'){ if(cur!==""){toks.push(cur);cur="";} i++; continue; }
+    cur+=c; i++; }
+  if(cur!=="") toks.push(cur); return toks; }
+function applyCaseWindow(from,to){
+  if(from){ if(/^\d{4}-\d{2}-\d{2}$/.test(from)){ CASE_FROM=from; try{ $("winFrom").value=from; }catch(e){} } else appendLog("CLI: ignoring invalid /from '"+from+"'"); }
+  if(to){ if(/^\d{4}-\d{2}-\d{2}$/.test(to)){ CASE_TO=to; try{ $("winTo").value=to; }catch(e2){} } else appendLog("CLI: ignoring invalid /to '"+to+"'"); }
+  if(CASE_FROM||CASE_TO) appendLog("CLI: incident window "+(CASE_FROM||"…")+" .. "+(CASE_TO||"…")+" prefilled (NOTE: this window participates in BEC scoring).");
+}
+function parseCli(){ var toks=tokenizeCmdTail(), cli={input:"",outDir:"",auto:false,from:"",to:"",user:""};
+  for(var i=0;i<toks.length;i++){ var t=toks[i];
+    if(/^\{[0-9A-Fa-f\-]{36}\}/.test(t)) continue;   // shell file-association launches append {GUID}{GUID} — not an input
+    if(/^[\/\-]{1,2}auto$/i.test(t)){ cli.auto=true; continue; }
+    var fm=t.match(/^[\/\-]{1,2}from[:=](\d{4}-\d{2}-\d{2})$/i); if(fm){ cli.from=fm[1]; continue; }
+    var tm=t.match(/^[\/\-]{1,2}to[:=](\d{4}-\d{2}-\d{2})$/i); if(tm){ cli.to=tm[1]; continue; }
+    var um=t.match(/^[\/\-]{1,2}user[:=](.+)$/i); if(um){ cli.user=um[1]; continue; }
+    if(/^[\/\-]/.test(t)) continue;
+    if(!cli.input) cli.input=t; else if(!cli.outDir) cli.outDir=t; }
+  return cli; }
+function applyCli(cli){ if(!cli.input) return false;
+  var fso=new ActiveXObject("Scripting.FileSystemObject");
+  applyCaseWindow(cli.from, cli.to);
+  if(!fso.FolderExists(cli.input)){ setStatus("CLI input not a folder: "+cli.input,"err"); appendLog("CLI input not a folder: "+cli.input); return false; }
+  $("hawkPath").value=cli.input; onHawkFolder(cli.input);
+  if(cli.outDir){ $("outDir").value=cli.outDir; OUT_TOUCHED=true; }
+  if(cli.user){ try{ $("userScope").value=lc(cli.user); }catch(eu){} }
+  if(cli.auto){ appendLog("CLI: /auto — running all checks on "+cli.input); window.setTimeout(function(){ runAllChecks(true); },250); }
+  else setStatus("CLI: Hawk folder prefilled — click 'Run All Checks'.","muted");
+  return true; }
+
+/* ---------- self-update (VERBATIM family) ---------- */
+var SELF_REPO="bpmorris22/HawkTriage-Wrapper", SELF_HTA="HawkTriage-Wrapper.hta", SELF_LATEST="", SELF_ASSET_URL="";
+function selfVerNewer(r,l){ var a=String(r).split("."),b=String(l).split("."),n=Math.max(a.length,b.length);
+  for(var i=0;i<n;i++){ var x=parseInt(a[i],10)||0,y=parseInt(b[i],10)||0; if(x!==y) return x>y; } return false; }
+function selfPath(){ try{ var p=decodeURIComponent(location.pathname+"").replace(/^\//,"").replace(/\//g,"\\");
+  if(/\.hta$/i.test(p) && fileExists(p)) return p; }catch(e){} return (htaFolder()||"")+"\\"+SELF_HTA; }
+function checkSelfUpdate(){
+  try{
+    var x=new ActiveXObject("MSXML2.XMLHTTP.6.0");
+    x.open("GET","https://api.github.com/repos/"+SELF_REPO+"/releases/latest",true);
+    try{ x.setRequestHeader("User-Agent",SELF_HTA); }catch(eh){}
+    x.onreadystatechange=function(){ if(x.readyState!==4) return;
+      try{ if(x.status!==200) return; var t=x.responseText+"";
+        var m=t.match(/"tag_name"\s*:\s*"v?([0-9.]+)"/i); if(!m) return;
+        var latest=m[1]; if(!selfVerNewer(latest,APP_VERSION)) return;
+        var url="", re=/"browser_download_url"\s*:\s*"([^"]+\.hta)"/ig, mm;
+        while((mm=re.exec(t))){ if(mm[1].toLowerCase().indexOf(SELF_HTA.toLowerCase())>=0){ url=mm[1]; break; } if(!url) url=mm[1]; }
+        if(!url) url="https://github.com/"+SELF_REPO+"/releases/download/v"+latest+"/"+SELF_HTA;
+        SELF_LATEST=latest; SELF_ASSET_URL=url;
+        var b=$("selfUpd"); if(b){ b.innerHTML="Update to v"+latest; b.className="btn primary";
+          b.title="A newer "+SELF_HTA+" (v"+latest+") is on GitHub — click to download & replace this file"; }
+      }catch(e){} };
+    x.send();
+  }catch(e){}
+}
+function doSelfUpdate(){
+  if(!SELF_ASSET_URL){ setStatus("No update available (or offline).","muted"); return; }
+  var target=selfPath();
+  if(!target || !/\.hta$/i.test(target)){ setStatus("Can't locate this app's own file to update in place.","err"); return; }
+  if(!confirm("Download "+SELF_HTA+" v"+SELF_LATEST+" and replace this file?\n\n"+target+"\n\nAfter it downloads, close and reopen the app to run the new version.")) return;
+  setStatus("Downloading v"+SELF_LATEST+"…","muted");
+  var fso=new ActiveXObject("Scripting.FileSystemObject"), tmp=fso.GetSpecialFolder(2)+"";
+  var ps1=tmp+"\\selfupd_"+new Date().getTime()+Math.floor(Math.random()*100000)+".ps1";
+  var tq=String(target).replace(/'/g,"''"), uq=String(SELF_ASSET_URL).replace(/'/g,"''");
+  var L=["$ErrorActionPreference='Stop'","[Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12",
+    "$u='"+uq+"'","$t='"+tq+"'","$tmp=Join-Path $env:TEMP ('selfupd_'+[guid]::NewGuid().ToString('N')+'.hta')",
+    "Invoke-WebRequest -Uri $u -OutFile $tmp -Headers @{ 'User-Agent'='"+SELF_HTA+"' }",
+    "if((Get-Item $tmp).Length -lt 2000){ throw 'downloaded file too small' }",
+    "Copy-Item $tmp $t -Force","Remove-Item $tmp -Force -ErrorAction SilentlyContinue","Write-Output 'SELFUPD_OK'"];
+  try{ var f=fso.CreateTextFile(ps1,true); f.Write(L.join("\r\n")); f.Close(); }catch(ew){ setStatus("Self-update stage failed: "+ew.message,"err"); return; }
+  try{ var r=runBat(['powershell -NoProfile -ExecutionPolicy Bypass -File "'+ps1+'" > "__LOG__" 2>&1']);
+    try{ fso.DeleteFile(ps1); }catch(e0){}
+    if((r.log+"").indexOf("SELFUPD_OK")>=0){ var b=$("selfUpd"); if(b) b.className="btn primary hide";
+      setStatus("Updated to v"+SELF_LATEST+" — CLOSE and reopen the app to run the new version.","ok");
+      try{ alert("Update installed (v"+SELF_LATEST+").\n\nClose and reopen "+SELF_HTA+" to run the new version."); }catch(e){}
+    } else { appendLog("--- self-update ---\n"+r.log); setStatus("Self-update failed — see log; download manually from GitHub if needed.","err"); }
+  }catch(e){ setStatus("Self-update failed: "+e.message,"err"); }
+}
+
+/* ---------- help ---------- */
+var GITHUB="https://github.com/bpmorris22/HawkTriage-Wrapper";
+function openUrl(u){ try{ new ActiveXObject("WScript.Shell").Run('"'+u+'"',1,false); }catch(e){ setStatus("Could not open browser: "+e.message,"err"); } }
+function openHelp(){ try{ $("helpVer").innerHTML="v"+APP_VERSION; }catch(e){} showEl("helpModal",true); }
+function closeHelp(){ showEl("helpModal",false); }
+
+/* ---------- init / wiring ---------- */
+function init(){
+  try{ window.resizeTo(1360,940); }catch(e){}
+  $("appver").innerHTML="&middot; v"+APP_VERSION;
+  try{ document.title="HawkTriage Wrapper v"+APP_VERSION; }catch(e){}
+  $("tblScroll").onscroll=applyFreeze;
+  $("uaScroll").onscroll=applyFreeze;
+  loadSettings();
+  loadToolkitIoc();
+  allowedLoad();
+  geoLoadCache();
+
+  var zoom=0.9; var zContent=$("content");
+  function applyZoom(){ zContent.style.zoom=zoom; var p=Math.round(zoom*100)+"%";
+    $("fup").title="Larger text ("+p+")"; $("fdown").title="Smaller text ("+p+")"; }
+  applyZoom();
+  $("fup").onclick=function(){ zoom=Math.min(zoom+0.15,2.5); applyZoom(); };
+  $("fdown").onclick=function(){ zoom=Math.max(zoom-0.15,0.6); applyZoom(); };
+
+  $("browseBtn").onclick=browseHawk;
+  $("openDirBtn").onclick=openDir;
+  $("runBtn").onclick=function(){ runAllChecks(false); };
+  $("caseLabel").onkeyup=function(){ HOST_TOUCHED=true; syncOutDir(); };
+  $("outDir").onkeyup=function(){ OUT_TOUCHED=true; };
+  $("tenantDomain").onkeyup=function(){ DOM_TOUCHED=true; };
+  $("hawkPath").onchange=function(){ if(trimStr(this.value)) onHawkFolder(trimStr(this.value)); };
+
+  $("iocClear").onclick=function(){ $("iocBox").value=""; setStatus("IOC list cleared","ok"); };
+  $("iocImport").onclick=function(){ $("iocPick").click(); };
+  $("iocPick").onchange=function(){ if(this.value){ importIocs(this.value); } };
+  $("presetSave").onclick=savePreset;
+  $("presetLoad").onclick=openPresetPicker;
+  $("presetLoadSel").onclick=function(){ var v=$("presetSel").value; if(v){ loadPresetPath(v); showEl("presetRow",false); } };
+
+  $("expCsvBtn").onclick=function(){ exportFlaggedCsvs(false); };
+  $("expMdBtn").onclick=function(){ exportMarkdown(false); };
+  $("copyBtn").onclick=copyFlagged;
+  $("clearBtn").onclick=function(){ $("q").value=""; QUERY=""; renderCheck(CURTAB); };
+  $("q").onkeyup=function(){ if(qTimer) window.clearTimeout(qTimer);
+    qTimer=window.setTimeout(function(){ QUERY=trimStr($("q").value).toLowerCase(); renderCheck(CURTAB); },150); };
+  $("detClose").onclick=closeDetail;
+
+  $("uaLoadBtn").onclick=uaLoad;
+  $("uaApplyWinBtn").onclick=uaApplyWindow;
+  $("uaResetWinBtn").onclick=uaResetWindow;
+  $("uaEnrichBtn").onclick=uaEnrich;
+  $("uaTravelBtn").onclick=uaTravelCompute;
+  var tvs=SETTINGS.travel||{};
+  try{ $("travMsft").checked=!!tvs.msft; $("travAsn").checked=!!tvs.sameasn; }catch(eTv){}
+  $("travMsft").onclick=travToggle;
+  $("travAsn").onclick=travToggle;
+  $("uaPivotIocBtn").onclick=uaAddPivotIocs;
+  $("uaExpTabBtn").onclick=uaExportTab;
+  $("uaCopyTabBtn").onclick=uaCopyTab;
+  $("uaIocCsvBtn").onclick=function(){ uaExportIocs("csv"); };
+  $("uaIocJsonlBtn").onclick=function(){ uaExportIocs("jsonl"); };
+  $("uaIocStixBtn").onclick=function(){ uaExportIocs("stix"); };
+  $("uaClearBtn").onclick=function(){ $("uaQ").value=""; UA_QUERY=""; uaRenderActive(); };
+  $("uaQ").onkeyup=function(){ if(qTimer) window.clearTimeout(qTimer);
+    qTimer=window.setTimeout(function(){ UA_QUERY=lc(trimStr($("uaQ").value)); uaRenderActive(); },150); };
+  $("uaIocSave").onclick=function(){ $("iocBox").value=$("uaIocBox").value; if(UA_LOADED){ uaRebuildTagger(); uaRenderActive(); } setStatus("IOCs applied to User Activity tagging","ok"); };
+  $("uaAllowSave").onclick=allowedSaveFromBox;
+
+  $("swScanBtn").onclick=swScan;
+  $("swExpFilteredBtn").onclick=function(){ swExport("filtered"); };
+  $("swExpFlaggedBtn").onclick=function(){ swExport("flagged"); };
+  $("swDetClose").onclick=function(){ showEl("swDetail",false); };
+  $("swScroll").onscroll=applyFreeze;
+  $("swQ").onkeyup=function(){ if(qTimer) window.clearTimeout(qTimer); qTimer=window.setTimeout(swRender,150); };
+  $("swBrowse").onclick=function(){ try{ var sha=new ActiveXObject("Shell.Application");
+    var fld=sha.BrowseForFolder(0,"Select the folder to sweep for IOCs.",0x51);
+    if(fld){ var p=""; try{ p=fld.Self.Path+""; }catch(e2){} if(/^[a-z]:\\|^\\\\/i.test(p)) $("swPath").value=p; } }catch(e){ setStatus("Folder picker unavailable: "+e.message,"err"); } };
+
+  $("logToggle").onclick=function(){ var l=$("log");
+    if(l.style.display==="none"||!l.style.display){
+      if(!trimStr(l.innerHTML.replace(/<[^>]*>/g,""))){ l.innerHTML='<span class="muted">(empty — run output appears here.)</span>'; l.setAttribute("data-ph","1"); }
+      l.style.display="block"; this.innerHTML="Hide log";
+    } else { l.style.display="none"; this.innerHTML="Show log"; } };
+
+  /* row-click delegation on the check grid */
+  document.onclick=function(e){ e=e||window.event; var t=e.target||e.srcElement;
+    if(t && /\bcgrip\b/.test((t.className||"")+"")) return;
+    if(CURTAB==="useractivity"){
+      var un=t; while(un && un.tagName!=="TR"){ un=un.parentNode; if(un && un.tagName==="TABLE"){ un=null; break; } }
+      if(un && un.getAttribute && un.getAttribute("data-i")!=null && un.getAttribute("data-i")!==""){
+        var uix=parseInt(un.getAttribute("data-i"),10), uitems=UA_VIEWROWS||[];
+        // A1: clicking a Sessions row pivots the whole event stream to that OWA cookie.
+        // The Timeline sub-tab carries the OWA Session column, so the substring filter narrows to it.
+        if(UA_TAB==="sessions" && uix>=0 && uix<uitems.length){
+          var sid=String(uitems[uix].cells[0]||"");
+          if(sid){ UA_TAB="timeline"; UA_QUERY=lc(sid); $("uaQ").value=sid; uaRenderActive(); }
+          return;
+        }
+        if(uix>=0 && uix<uitems.length && uitems[uix].ev){ uaRenderDetail(uitems[uix].ev);
+          var utrs=$("uatbl").getElementsByTagName("tr");
+          for(var uz=0;uz<utrs.length;uz++){ var udi=utrs[uz].getAttribute("data-i");
+            if(udi!=null && udi!==""){ var uzi=parseInt(udi,10); var ubase=(uitems[uzi]?uaRowClass(uitems[uzi].tag):"");
+              utrs[uz].className=(uzi===uix)?((ubase?ubase+" ":"")+"sel"):ubase; } } } }
+      return;
+    }
+    if(CURTAB==="iocsweep"){
+      var sn=t; while(sn && sn.tagName!=="TR"){ sn=sn.parentNode; if(sn && sn.tagName==="TABLE"){ sn=null; break; } }
+      if(sn && sn.getAttribute && sn.getAttribute("data-i")!=null && sn.getAttribute("data-i")!==""){
+        var six=parseInt(sn.getAttribute("data-i"),10); if(six>=0 && six<SW_VIEW.length) swFileDetail(SW_VIEW[six]); }
+      return;
+    }
+    var isCheck=(CURTAB!=="summary" && CURTAB!=="useractivity" && CURTAB!=="iocsweep");
+    if(!isCheck) return;
+    var n=t; while(n && n.tagName!=="TR"){ n=n.parentNode; if(n && n.tagName==="TABLE"){ n=null; break; } }
+    if(n && n.getAttribute && n.getAttribute("data-i")!=null && n.getAttribute("data-i")!==""){
+      var ix=parseInt(n.getAttribute("data-i"),10);
+      var items=window.__viewItems||[];
+      if(ix>=0 && ix<items.length){ renderDetail(items[ix]);
+        var trs=$("tbl").getElementsByTagName("tr");
+        for(var z=0;z<trs.length;z++){ var di=trs[z].getAttribute("data-i");
+          if(di!=null && di!==""){ var zi=parseInt(di,10); var base=rowClassFor((items[zi]||{}).flag);
+            trs[z].className=(zi===ix)?((base?base+" ":"")+"sel"):base; } } }
+    }
+  };
+
+  var __cli=parseCli(); var __had=false; try{ __had=applyCli(__cli); }catch(eC){ appendLog("CLI parse error: "+eC.message); }
+  if(!__had){
+    // no CLI input: leave the folder blank for the operator to browse
+    setStatus("Browse to a Hawk output folder to begin.","muted");
+  }
+  if(isNetworkPath(htaFolder()))
+    appendLog("Heads-up: running from a network location ("+htaFolder()+"). Zone policy may block the UTF-8 reader; the app falls back to ANSI IO automatically.");
+}
+window.onload=function(){ init(); try{ window.setTimeout(checkSelfUpdate,600); }catch(e){} };
+</script>
+
+<div id="helpModal" class="modal hide" onclick="if((event.srcElement||{}).id==='helpModal')closeHelp()">
+  <div class="mcard">
+    <span class="x" onclick="closeHelp()" title="Close">&times;</span>
+    <h2>HawkTriage Wrapper <span class="muted" style="font-size:13px;font-weight:400" id="helpVer"></span></h2>
+    <div class="gh muted">GitHub: <span class="lnk" onclick="openUrl(GITHUB)">https://github.com/bpmorris22/HawkTriage-Wrapper</span></div>
+    <p>A single-file GUI for <b>M365 / Entra ID BEC triage</b> over a <b>Hawk output folder</b>. Phase 1 runs the section-10 <b>Persistence &amp; Lateral Movement</b> checks — for each vector it auto-locates the right Hawk CSV, applies an incident-window + IOC filter, and highlights suspicious rows so you can confirm or rule out attacker persistence quickly. No external tool is launched: this reads the CSVs Hawk already produced.</p>
+    <h3>Quick start</h3>
+    <ul>
+      <li><b>Browse</b> to the Hawk output folder (the one containing a <code>Tenant\</code> subfolder). The case label and tenant domain are auto-guessed from the first user folder / <code>EntraIDUsers.csv</code> — overwrite if wrong.</li>
+      <li>Set the <b>incident window</b> (From / To, UTC) and paste any <b>IOCs</b> (attacker IPs, session IDs). Then <b>Run All Checks</b>.</li>
+      <li>Each tab shows a badge: <code>(n!)</code> IOC hits, <code>(n?)</code> suspicious, <code>(n)</code> rows. Export the <b>flagged CSVs</b> and the <b>section-10 markdown</b> from the Summary tab.</li>
+    </ul>
+    <h3>Command line</h3>
+    <p><code>mshta "HawkTriage-Wrapper.hta" "&lt;hawkFolder&gt;" ["&lt;outDir&gt;"] [/auto] [/from:yyyy-MM-dd] [/to:yyyy-MM-dd] [/user:&lt;upn&gt;]</code></p>
+    <ul>
+      <li><code>/auto</code> — run all checks immediately and write the flagged CSVs + <code>persistence_check_matrix.md</code> + <code>runinfo.json</code>.</li>
+      <li><code>/from: /to:</code> — incident window (UTC, inclusive). <b>Deviation from the rest of the toolkit:</b> here the window <i>participates in scoring</i> (in_window / suspicious), because BEC persistence is defined relative to the window. Everywhere else the case window filters-but-never-scores.</li>
+      <li><b>Tenant / case label</b> is required — it names <code>_Processed\&lt;label&gt;\HawkTriage</code> next to this app (family convention). Guessed from the tenant domain of the first user@ folder, else the first UPN in EntraIDUsers.csv, else the Hawk folder name.</li>
+    </ul>
+    <h3>IOC sources (merged, deduped, in order)</h3>
+    <ul>
+      <li>The toolkit <code>IOC.txt</code> next to this app (one term per line, <code>#</code> comments) — one list covers the whole engagement.</li>
+      <li>Any legacy <code>%USERPROFILE%\.hawk_triage_iocs.txt</code> (continuity with the old Python tool).</li>
+      <li>Whatever you type or Import into the IOC box. Matching is case-insensitive substring across every cell of a row.</li>
+    </ul>
+    <h3>Flag colours &amp; per-check heuristics</h3>
+    <ul>
+      <li><span class="fl fl-ioc">IOC</span> an IOC term appears anywhere in the row (highest priority). &nbsp; <span class="fl fl-susp">suspicious</span> heuristic hit. &nbsp; <span class="fl fl-inwin">in window</span> inside the incident window only.</li>
+      <li><b>Inbox Rules / Forwarding</b>: external ForwardTo/RedirectTo/ForwardingSmtpAddress target = suspicious (public webmail double-flagged).</li>
+      <li><b>Permissions</b>: Add-MailboxPermission/SendAs to a non-system principal in the window = suspicious (NT AUTHORITY, Discovery/Organization Management treated as system noise).</li>
+      <li><b>Consent</b>: Consent_Grants.csv High-Risk = in_window (no date column); EntraIDAuditLogs "Consent to application" in the window = suspicious.</li>
+      <li><b>MFA / Passwords / RBAC / eDiscovery</b>: the relevant operation inside the incident window = suspicious; the same operation outside the window = in_window (context).</li>
+      <li>"Suspicious" is a <i>triage hint, not a finding</i> — confirm every flagged row out-of-band (an external forwarder may be a real migration; a password change may be the IR reset; an RBAC change may be the responder).</li>
+    </ul>
+    <h3>Known limitation</h3>
+    <p>Hawk's PowerShell exporter stores <code>Tenant\EntraIDAuditLogs.csv</code> <code>InitiatedBy</code>/<code>TargetResources</code> as serialized .NET type names ("Microsoft.Graph.PowerShell.Models…") rather than plain JSON, so per-user filtering cannot match on it. If you need a per-user Entra audit view, re-pull from the Microsoft Graph audit API (or Entra portal export), which preserves the inner fields, and drop the CSV into the Tenant folder.</p>
+    <h3>Notes</h3>
+    <ul>
+      <li>Dedup: Hawk emits each record into full / <code>Simple_</code> / <code>_Investigate_</code> views — rows are deduplicated by record Id so a single event counts once.</li>
+      <li>Columns are resizable — drag a header's right edge; double-click to reset (remembered per tab).</li>
+    </ul>
+    <h3>IOC Sweep tab (v0.3.0)</h3>
+    <ul>
+      <li>A generic recursive substring sweep over <b>CSV / JSON / JSONL / TXT</b> — the backstop for anything the structured checks don't cover. Pick a scan folder (defaults to the Hawk folder), choose file types, and <b>Scan</b>. Uses the IOC list from Setup (case-insensitive substring across every cell).</li>
+      <li>Each result row is a file with hits; click it to see the per-IOC breakdown and a preview of the first 50 matching rows.</li>
+      <li><b>Export filtered</b> writes only matching rows (＋ an <code>IOC_Hit</code> column); <b>Export flagged</b> writes ALL rows with matches tagged in <code>IOC_Hit</code>. Both mirror the folder layout into a <code>ioc_sweep_&lt;stamp&gt;</code> tree with <code>*_threat_filtered.*</code> files plus a consolidated <code>all_hits.csv</code>. Excel (.xlsx) scanning is intentionally omitted.</li>
+    </ul>
+    <h3>User Activity tab (v0.2.0)</h3>
+    <ul>
+      <li>Click <b>Load user activity</b> to parse the auth / mailbox / rules / admin logs across the Hawk folder (respects the User scope + incident window). Sub-tabs: Overview, Authentication, Mailbox, Rules, Admin, Timeline (merged), Sessions, Indicators, Attachments, Watchlists.</li>
+      <li><b>Sessions</b> is the AitM cookie-replay detector — an OWA SessionId seen across &gt;1 IP / OS / browser is a <span class="fl fl-replay">replay</span> candidate. <b>Indicators</b> pivots on IP / session / correlation / user-agent / client-app; a selector seen under &gt;1 user is flagged <span class="fl fl-cross">cross-user</span>.</li>
+      <li>Extra row tags: <span class="fl fl-spray">spray</span> — a successful sign-in from an IP that the same account previously <i>failed</i> on (failed&rarr;success "landing", the Overview lists the IP/user pairs); <span class="fl fl-script">scripted/legacy client</span> — a non-interactive tool or basic-auth surface (BAV2ROPC, python, axios, okhttp, curl/wget, PowerShell, or POP3 / IMAP4 / Authenticated SMTP / Other clients).</li>
+      <li><b>Travel</b> (v0.5.0) — per-user <i>consecutive distinct-IP pairs</i> whose geographic separation could not be covered in the elapsed time (&ge;500 km AND &gt;900 km/h, or &ge;500 km within 5 min). Click <b>Compute travel</b> (operator-initiated — never runs in <code>/auto</code>; ip-api free tier, not licensed for commercial use). Suppressed by default and always <i>counted, never silent</i>: allowed-IP pairs, <b>Microsoft infra</b> (M365 logs backend IPs as actors) and <b>same-ASN pairs</b> (cloud SWG / VPN multi-exit — the #1 enterprise FP; intra-provider attacker hops are the replay detector's job). Mobile-carrier pairs are annotated, not hidden (CGNAT geo unreliable). It complements the replay detector: replay catches one <i>cookie</i> on many devices, travel catches one <i>account</i> in two places.</li>
+      <li><b>Enrich IPs (geo)</b> looks up country / city / ASN via ip-api.com (~40/min, cached to <code>HawkTriage-Wrapper.geocache.json</code>; merges a legacy <code>~/.hawk_triage_geo_cache.json</code>). Free tier — not licensed for commercial use.</li>
+      <li><b>Watchlists</b>: the IOC list is shared with the Compromise Checks; <b>Allowed IPs</b> (known-good) tag rows GREEN and suppress IOC/replay, persisted to <code>%USERPROFILE%\.hawk_triage_allowed_ips.txt</code> (the live store from the old Python tool).</li>
+      <li><b>Apply window</b> / <b>Reset window</b> re-filter the already-parsed events to (or clear) the Window from/to — no re-parse. Click a <b>Sessions</b> row to pivot the Timeline to that OWA cookie. <b>Add pivot IPs &rarr; IOCs</b> merges every Indicators IP into the Setup IOC list; <b>Copy tab (TSV)</b> copies the current sub-tab for case notes.</li>
+      <li>Export the current sub-tab to CSV, or the Indicators pivot as CSV / JSONL / <b>STIX 2.1</b> bundle. In <code>/auto</code> mode <code>indicators.csv</code> + <code>indicators.stix.json</code> are written, the top cross-user pivots are added to <code>runinfo.json</code>, and <code>persistence_check_matrix.md</code> gains a session / cross-user / indicator-IP appendix.</li>
+    </ul>
+    <p class="muted" style="font-size:11px">MIT © 2026 Ben Morris — click the link above for the full README &amp; releases.</p>
+  </div>
+</div>
+
+</body>
+</html>

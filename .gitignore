@@ -1,0 +1,25 @@
+# Case data must never be committed
+*.csv
+_Processed/
+Exported CSVs/
+Exported_CSVs/
+
+# local dev / state / engagement files
+IOC.txt
+IOC.csv
+*.boot.log
+*.settings.json
+*.geocache.json
+presets/
+runinfo.json
+*.log
+SPEC.md
+*-SPEC.md
+SPEC-*.md
+BUILD-NOTES*.md
+manual-src/
+src/
+
+# OS cruft
+Thumbs.db
+desktop.ini
