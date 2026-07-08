@@ -1,6 +1,6 @@
 # Hawk Triage Tool
 
-A single-file GUI for **Microsoft 365 / Entra ID Business Email Compromise (BEC) triage** over a [Hawk](https://github.com/T0pCyber/hawk) output folder. It turns the CSV/JSON that Hawk already exported into an interactive, suspicion-scored investigation across three engines: **section-10 persistence checks**, **user-activity reconstruction** (AiTM session-replay, impossible travel, indicator pivots), and a **generic IOC sweep**. One `.hta` (`HawkTriage-Wrapper.hta`), no install.
+A single-file GUI for **Microsoft 365 / Entra ID Business Email Compromise (BEC) triage** over a [Hawk](https://github.com/T0pCyber/hawk) output folder. It turns the CSV/JSON that Hawk already exported into an interactive, suspicion-scored investigation across three engines: **section-10 persistence checks**, **user-activity reconstruction** (AiTM session-replay, impossible travel, indicator pivots), and a **generic IOC sweep**. One `.hta` (`Hawk-Triage-Tool.hta`), no install.
 
 It is **pure-ingest**: there is no external engine to download. It reads the CSVs Hawk (classic T0pCyber or the Microsoft MT fork) produced and does all parsing in-app with an RFC-4180 CSV state machine that survives Hawk's JSON-in-cell `AuditData` columns.
 
@@ -24,7 +24,7 @@ It is **pure-ingest**: there is no external engine to download. It reads the CSV
 
 ## Quick start
 
-1. Put `HawkTriage-Wrapper.hta` anywhere and double-click it.
+1. Put `Hawk-Triage-Tool.hta` anywhere and double-click it.
 2. **Browse** to the Hawk output folder, the one containing a `Tenant\` subfolder and (usually) per-user `user@domain` folders. The **case label** and **tenant domain** are auto-guessed from the first user folder or `Tenant\EntraIDUsers.csv`; overwrite if wrong.
 3. Set the **incident window** (UTC) and paste/import any **IOCs**, then **Run All Checks**. Read the Summary matrix and work the flagged check tabs.
 4. Open **User Activity → Load user activity** and walk **Sessions → Timeline → Travel → Indicators**.
@@ -44,7 +44,7 @@ It is **pure-ingest**: there is no external engine to download. It reads the CSV
 ## Command line
 
 ```
-mshta "HawkTriage-Wrapper.hta" "<hawkFolder>" ["<outDir>"] [/auto] [/from:yyyy-MM-dd] [/to:yyyy-MM-dd] [/user:<upn>]
+mshta "Hawk-Triage-Tool.hta" "<hawkFolder>" ["<outDir>"] [/auto] [/from:yyyy-MM-dd] [/to:yyyy-MM-dd] [/user:<upn>]
 ```
 
 - `<hawkFolder>`: the Hawk export root (prefilled; auto-guesses label/domain).

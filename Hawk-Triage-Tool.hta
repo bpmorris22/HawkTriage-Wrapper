@@ -18,7 +18,7 @@
   CONTEXTMENU="yes"
   SELECTION="yes" />
 <!--
-  HawkTriage-Wrapper - M365 / Entra ID BEC triage over a Hawk output folder.
+  Hawk-Triage-Tool - M365 / Entra ID BEC triage over a Hawk output folder.
   Phase 1 (v0.1.x): shared core + Compromise Checks (8 section-10 persistence vectors).
   NO external engine exe - this is a pure-ingest family member; all "processing" is parsing
   the Hawk CSVs the operator already has. Ground truth = the three Python tools this consolidates
@@ -302,7 +302,7 @@ Tip: set the tenant domain and incident window first, then click 'Run All Checks
 <script language="JScript">
 "use strict";
 
-var APP_VERSION = "0.6.0";
+var APP_VERSION = "0.6.1";
 var APP_NAME = "HawkTriage";
 var QUERY = "";
 var MAXROWS = 2000;
@@ -1286,7 +1286,7 @@ function copyFlagged(){
 
 /* ---------- settings sidecar + resizable columns (VERBATIM family, keyed per tab) ---------- */
 var SETTINGS={}, COLW={}, DRAG=null;
-function settingsPath(){ var d=htaFolder(); return d?(d+"\\HawkTriage-Wrapper.settings.json"):""; }
+function settingsPath(){ var d=htaFolder(); return d?(d+"\\Hawk-Triage-Tool.settings.json"):""; }
 function loadSettings(){
   try{ var p=settingsPath();
     if(p && fileExists(p)){ var o=JSON.parse(readUtf8(p)); if(o && typeof o==="object") SETTINGS=o; }
@@ -1802,7 +1802,7 @@ function uaComputeSpray(events){
 function uaRebuildTagger(){ var iocs=gatherCtx().iocs; UA_REPLAYS=uaDetectReplays(UA.events); uaComputeSpray(UA.events); UA_TAGGER=uaMakeTagger(iocs, UA_ALLOWED, UA_REPLAYS); }
 
 /* ---------- geo (ip-api.com via ServerXMLHTTP; sidecar cache + legacy merge) ---------- */
-function geoCachePath(){ var d=htaFolder(); return d?(d+"\\HawkTriage-Wrapper.geocache.json"):""; }
+function geoCachePath(){ var d=htaFolder(); return d?(d+"\\Hawk-Triage-Tool.geocache.json"):""; }
 function geoLoadCache(){
   try{ var p=geoCachePath(); if(p && fileExists(p)){ var o=JSON.parse(readUtf8(p)); if(o && typeof o==="object") UA_GEO=o; } }catch(e){}
   try{ var home=userProfile(); if(home){ var lp=home+"\\.hawk_triage_geo_cache.json"; if(fileExists(lp)){ var o2=JSON.parse(readUtf8(lp)); for(var k in o2){ if(o2.hasOwnProperty(k) && !UA_GEO[k]) UA_GEO[k]=o2[k]; } } } }catch(e2){}
@@ -2536,7 +2536,7 @@ function applyCli(cli){ if(!cli.input) return false;
   return true; }
 
 /* ---------- self-update (VERBATIM family) ---------- */
-var SELF_REPO="bpmorris22/HawkTriage-Wrapper", SELF_HTA="HawkTriage-Wrapper.hta", SELF_LATEST="", SELF_ASSET_URL="";
+var SELF_REPO="bpmorris22/Hawk-Triage-Tool", SELF_HTA="Hawk-Triage-Tool.hta", SELF_LATEST="", SELF_ASSET_URL="";
 function selfVerNewer(r,l){ var a=String(r).split("."),b=String(l).split("."),n=Math.max(a.length,b.length);
   for(var i=0;i<n;i++){ var x=parseInt(a[i],10)||0,y=parseInt(b[i],10)||0; if(x!==y) return x>y; } return false; }
 function selfPath(){ try{ var p=decodeURIComponent(location.pathname+"").replace(/^\//,"").replace(/\//g,"\\");
@@ -2585,7 +2585,7 @@ function doSelfUpdate(){
 }
 
 /* ---------- help ---------- */
-var GITHUB="https://github.com/bpmorris22/HawkTriage-Wrapper";
+var GITHUB="https://github.com/bpmorris22/Hawk-Triage-Tool";
 function openUrl(u){ try{ new ActiveXObject("WScript.Shell").Run('"'+u+'"',1,false); }catch(e){ setStatus("Could not open browser: "+e.message,"err"); } }
 function openHelp(){ try{ $("helpVer").innerHTML="v"+APP_VERSION; }catch(e){} showEl("helpModal",true); }
 function closeHelp(){ showEl("helpModal",false); }
@@ -2727,7 +2727,7 @@ window.onload=function(){ init(); try{ window.setTimeout(checkSelfUpdate,600); }
   <div class="mcard">
     <span class="x" onclick="closeHelp()" title="Close">&times;</span>
     <h2>Hawk Triage Tool <span class="muted" style="font-size:13px;font-weight:400" id="helpVer"></span></h2>
-    <div class="gh muted">GitHub: <span class="lnk" onclick="openUrl(GITHUB)">https://github.com/bpmorris22/HawkTriage-Wrapper</span></div>
+    <div class="gh muted">GitHub: <span class="lnk" onclick="openUrl(GITHUB)">https://github.com/bpmorris22/Hawk-Triage-Tool</span></div>
     <p>A single-file GUI for <b>M365 / Entra ID BEC triage</b> over a <b>Hawk output folder</b>. Phase 1 runs the section-10 <b>Persistence &amp; Lateral Movement</b> checks - for each vector it auto-locates the right Hawk CSV, applies an incident-window + IOC filter, and highlights suspicious rows so you can confirm or rule out attacker persistence quickly. No external tool is launched: this reads the CSVs Hawk already produced.</p>
     <h3>Quick start</h3>
     <ul>
@@ -2736,7 +2736,7 @@ window.onload=function(){ init(); try{ window.setTimeout(checkSelfUpdate,600); }
       <li>Each tab shows a badge: <code>(n!)</code> IOC hits, <code>(n?)</code> suspicious, <code>(n)</code> rows. Export the <b>flagged CSVs</b> and the <b>section-10 markdown</b> from the Summary tab.</li>
     </ul>
     <h3>Command line</h3>
-    <p><code>mshta "HawkTriage-Wrapper.hta" "&lt;hawkFolder&gt;" ["&lt;outDir&gt;"] [/auto] [/from:yyyy-MM-dd] [/to:yyyy-MM-dd] [/user:&lt;upn&gt;]</code></p>
+    <p><code>mshta "Hawk-Triage-Tool.hta" "&lt;hawkFolder&gt;" ["&lt;outDir&gt;"] [/auto] [/from:yyyy-MM-dd] [/to:yyyy-MM-dd] [/user:&lt;upn&gt;]</code></p>
     <ul>
       <li><code>/auto</code> - run all checks immediately and write the flagged CSVs + <code>persistence_check_matrix.md</code> + <code>runinfo.json</code>.</li>
       <li><code>/from: /to:</code> - incident window (UTC, inclusive). <b>Deviation from the rest of the toolkit:</b> here the window <i>participates in scoring</i> (in_window / suspicious), because BEC persistence is defined relative to the window. Everywhere else the case window filters-but-never-scores.</li>
@@ -2776,7 +2776,7 @@ window.onload=function(){ init(); try{ window.setTimeout(checkSelfUpdate,600); }
       <li><b>Sessions</b> is the AitM cookie-replay detector - an OWA SessionId seen across &gt;1 IP / OS / browser is a <span class="fl fl-replay">replay</span> candidate. <b>Indicators</b> pivots on IP / session / correlation / user-agent / client-app; a selector seen under &gt;1 user is flagged <span class="fl fl-cross">cross-user</span>.</li>
       <li>Extra row tags: <span class="fl fl-spray">spray</span> - a successful sign-in from an IP that the same account previously <i>failed</i> on (failed&rarr;success "landing", the Overview lists the IP/user pairs); <span class="fl fl-script">scripted/legacy client</span> - a non-interactive tool or basic-auth surface (BAV2ROPC, python, axios, okhttp, curl/wget, PowerShell, or POP3 / IMAP4 / Authenticated SMTP / Other clients).</li>
       <li><b>Travel</b> (v0.5.0) - per-user <i>consecutive distinct-IP pairs</i> whose geographic separation could not be covered in the elapsed time (&ge;500 km AND &gt;900 km/h, or &ge;500 km within 5 min). Click <b>Compute travel</b> (operator-initiated - never runs in <code>/auto</code>; ip-api free tier, not licensed for commercial use). Suppressed by default and always <i>counted, never silent</i>: allowed-IP pairs, <b>Microsoft infra</b> (M365 logs backend IPs as actors) and <b>same-ASN pairs</b> (cloud SWG / VPN multi-exit - the #1 enterprise FP; intra-provider attacker hops are the replay detector's job). Mobile-carrier pairs are annotated, not hidden (CGNAT geo unreliable). It complements the replay detector: replay catches one <i>cookie</i> on many devices, travel catches one <i>account</i> in two places.</li>
-      <li><b>Enrich IPs (geo)</b> looks up country / city / ASN via ip-api.com (~40/min on the free tier, cached to <code>HawkTriage-Wrapper.geocache.json</code>; merges a legacy <code>~/.hawk_triage_geo_cache.json</code>). The free tier is not licensed for commercial use; paste an <b>ip-api.com Pro API key</b> in the <b>Watchlists</b> sub-tab to switch to the Pro HTTPS endpoint (commercial-use licensed, no rate cap, faster enrichment). The key is stored locally in the settings sidecar.</li>
+      <li><b>Enrich IPs (geo)</b> looks up country / city / ASN via ip-api.com (~40/min on the free tier, cached to <code>Hawk-Triage-Tool.geocache.json</code>; merges a legacy <code>~/.hawk_triage_geo_cache.json</code>). The free tier is not licensed for commercial use; paste an <b>ip-api.com Pro API key</b> in the <b>Watchlists</b> sub-tab to switch to the Pro HTTPS endpoint (commercial-use licensed, no rate cap, faster enrichment). The key is stored locally in the settings sidecar.</li>
       <li><b>Watchlists</b>: the IOC list is shared with the Compromise Checks; <b>Allowed IPs</b> (known-good) tag rows GREEN and suppress IOC/replay, persisted to <code>%USERPROFILE%\.hawk_triage_allowed_ips.txt</code> (the live store from the old Python tool).</li>
       <li><b>Apply window</b> / <b>Reset window</b> re-filter the already-parsed events to (or clear) the Window from/to - no re-parse. Click a <b>Sessions</b> row to pivot the Timeline to that OWA cookie. <b>Add pivot IPs &rarr; IOCs</b> merges every Indicators IP into the Setup IOC list; <b>Copy tab (TSV)</b> copies the current sub-tab for case notes.</li>
       <li>Export the current sub-tab to CSV, or the Indicators pivot as CSV / JSONL / <b>STIX 2.1</b> bundle. In <code>/auto</code> mode <code>indicators.csv</code> + <code>indicators.stix.json</code> are written, the top cross-user pivots are added to <code>runinfo.json</code>, and <code>persistence_check_matrix.md</code> gains a session / cross-user / indicator-IP appendix.</li>
