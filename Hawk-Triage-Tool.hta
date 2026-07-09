@@ -31,7 +31,7 @@
 <style>
   html{margin:0;height:100%;background:#0d1117}
   body{margin:0;height:100%;background:#0d1117;color:#e6edf3;font-family:Segoe UI,Tahoma,sans-serif;font-size:16px}
-  #content{zoom:0.9}
+  #content{zoom:0.9;width:111.111%;box-sizing:border-box}
   a{color:#58a6ff}
   .mono{font-family:Consolas,"Courier New",monospace}
   .muted{color:#8b949e}
@@ -83,7 +83,7 @@
   tr.r-travel td{background:#241016} tr.r-travel td.first{border-left:3px solid #ff7b72}
   .fl-allow{background:#a8f5a8} .fl-replay{background:#ff8c00} .fl-cross{background:#b083f0}
   .fl-script{background:#79c0ff} .fl-spray{background:#f778ba} .fl-travel{background:#ff7b72}
-  .scroll{max-height:50vh;overflow:auto;border:1px solid #30363d;border-radius:8px}
+  .scroll{max-height:50vh;overflow:auto;border:1px solid #30363d;border-radius:8px;width:100%;box-sizing:border-box}
   .fl{display:inline-block;font-size:10px;padding:1px 7px;border-radius:10px;font-weight:700;color:#000}
   .fl-ioc{background:#ff8a8a}
   .fl-susp{background:#ffb870}
@@ -97,10 +97,10 @@
   .tab .bdg{display:inline-block;margin-left:5px;font-size:10px;padding:0 6px;border-radius:9px;background:#30363d;color:#c9d1d9;font-weight:700}
   .tab .bdg.ioc{background:#ff8a8a;color:#000}
   .tab .bdg.susp{background:#ffb870;color:#000}
-  .dl{font-family:Consolas,"Courier New",monospace;font-size:11px;max-height:260px;overflow:auto;background:#0d1117;border:1px solid #30363d;border-radius:6px;padding:6px;margin:4px 0}
+  .dl{font-family:Consolas,"Courier New",monospace;font-size:11px;max-height:260px;overflow:auto;background:#0d1117;border:1px solid #30363d;border-radius:6px;padding:6px;margin:4px 0;width:100%;box-sizing:border-box}
   .dl div{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   #summaryBody{white-space:pre-wrap;font-family:Consolas,monospace;font-size:12px;color:#c9d1d9}
-  #log{white-space:pre-wrap;font-family:Consolas,monospace;font-size:11px;color:#8b949e;max-height:140px;overflow:auto;background:#0d1117;border:1px solid #30363d;border-radius:6px;padding:8px;display:none;margin-top:8px}
+  #log{white-space:pre-wrap;font-family:Consolas,monospace;font-size:11px;color:#8b949e;max-height:140px;overflow:auto;background:#0d1117;border:1px solid #30363d;border-radius:6px;padding:8px;display:none;margin-top:8px;width:100%;box-sizing:border-box}
   .hide{display:none}
   .lnk{cursor:pointer;color:#58a6ff}
   .lnk:hover{text-decoration:underline}
@@ -121,6 +121,7 @@
   <h1>Hawk Triage Tool <small>&middot; M365 / Entra BEC triage <span id="appver"></span></small></h1>
   <span class="pill" id="srcpill">no Hawk folder loaded</span>
   <span style="float:right">
+    <button class="btn" id="instrBtn" onclick="openInstructions()" title="Download the latest HTML field guide from GitHub and open it in your browser">Instructions</button>
     <button class="btn" id="helpBtn" onclick="openHelp()" title="Help, about &amp; GitHub link">Help</button>
     <button class="btn primary hide" id="selfUpd" onclick="doSelfUpdate()" title="A newer version is available on GitHub">Update</button>
     <button class="btn" id="fdown" title="Smaller text">A&minus;</button>
@@ -302,7 +303,7 @@ Tip: set the tenant domain and incident window first, then click 'Run All Checks
 <script language="JScript">
 "use strict";
 
-var APP_VERSION = "0.6.1";
+var APP_VERSION = "0.6.2";
 var APP_NAME = "HawkTriage";
 var QUERY = "";
 var MAXROWS = 2000;
@@ -2590,6 +2591,12 @@ function openUrl(u){ try{ new ActiveXObject("WScript.Shell").Run('"'+u+'"',1,fal
 function openHelp(){ try{ $("helpVer").innerHTML="v"+APP_VERSION; }catch(e){} showEl("helpModal",true); }
 function closeHelp(){ showEl("helpModal",false); }
 
+/* ---------- Instructions: download the latest field guide from GitHub, open in browser ---------- */
+var MANUAL_URL="https://raw.githubusercontent.com/bpmorris22/Hawk-Triage-Tool/main/docs/HawkTriage-Manual.html";
+var MANUAL_FILE="HawkTriage-Manual.html";
+function openManualFile(path){ try{ new ActiveXObject("WScript.Shell").Run('explorer.exe "'+path+'"',1,false); return true; } catch(e){ setStatus("Downloaded the field guide, but could not open it: "+e.message,"err"); return false; } }
+function openInstructions(){ var fso=new ActiveXObject("Scripting.FileSystemObject"); var dest=fso.GetSpecialFolder(2)+"\\"+MANUAL_FILE; setStatus("Downloading the field guide from GitHub...","muted"); var ps1=fso.GetSpecialFolder(2)+"\\man_"+uid()+".ps1"; var dq=String(dest).replace(/'/g,"''"); var L=[]; L.push("$ErrorActionPreference='Stop'"); L.push("[Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12"); L.push("Invoke-WebRequest -UseBasicParsing -Uri '"+MANUAL_URL+"' -OutFile '"+dq+"' -Headers @{ 'User-Agent'='Hawk-Triage-Tool' }"); L.push("if((Get-Item '"+dq+"').Length -lt 2000){ throw 'downloaded file too small' }"); L.push("Write-Output 'MAN_OK'"); try{ var f=fso.CreateTextFile(ps1,true); f.Write(L.join("\r\n")); f.Close(); } catch(ew){ setStatus("Could not stage the field-guide download: "+ew.message,"err"); return; } var r=runBat(['powershell -NoProfile -ExecutionPolicy Bypass -File "'+ps1+'" > "__LOG__" 2>&1']); try{ fso.DeleteFile(ps1); }catch(e0){} if((r.log+"").indexOf("MAN_OK")>=0 && fileExists(dest)){ if(openManualFile(dest)) setStatus("Field guide downloaded and opened in your browser.","ok"); appendLog("Field guide: downloaded latest -> "+dest); } else { appendLog("--- field-guide download ---\n"+r.log); if(fileExists(dest)){ if(openManualFile(dest)) setStatus("Download failed (offline?) - opened the previously downloaded copy.","muted"); } else { setStatus("Field-guide download failed (offline, or the file moved). See log; or open it from the GitHub repo.","err"); } } }
+
 /* ---------- init / wiring ---------- */
 function init(){
   try{ window.resizeTo(1360,940); }catch(e){}
@@ -2604,7 +2611,7 @@ function init(){
   GEO_KEY=(SETTINGS && SETTINGS.ipapiKey)?String(SETTINGS.ipapiKey):"";
 
   var zoom=0.9; var zContent=$("content");
-  function applyZoom(){ zContent.style.zoom=zoom; var p=Math.round(zoom*100)+"%";
+  function applyZoom(){ zContent.style.zoom=zoom; zContent.style.width=(100/zoom)+"%"; var p=Math.round(zoom*100)+"%";
     $("fup").title="Larger text ("+p+")"; $("fdown").title="Smaller text ("+p+")"; }
   applyZoom();
   $("fup").onclick=function(){ zoom=Math.min(zoom+0.15,2.5); applyZoom(); };
