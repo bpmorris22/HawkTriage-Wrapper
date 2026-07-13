@@ -303,7 +303,7 @@ Tip: set the tenant domain and incident window first, then click 'Run All Checks
 <script language="JScript">
 "use strict";
 
-var APP_VERSION = "0.6.2";
+var APP_VERSION = "0.6.3";
 var APP_NAME = "HawkTriage";
 var QUERY = "";
 var MAXROWS = 2000;
@@ -405,6 +405,18 @@ function runBat(lines, show){
   return { rc:rc, log:txt };
 }
 
+/* Stage a PowerShell script to %TEMP%, run it hidden via runBat, delete it, and report whether
+   okToken appeared in its output. Shared by self-update and the Instructions download. */
+function psRun(lines, okToken){
+  var fso=new ActiveXObject("Scripting.FileSystemObject");
+  var ps1=fso.GetSpecialFolder(2)+"\\hawkps_"+uid()+".ps1";
+  try{ var f=fso.CreateTextFile(ps1,true); f.Write(lines.join("\r\n")); f.Close(); }
+  catch(ew){ return {ok:false, staged:false, log:"stage failed: "+ew.message}; }
+  var r=runBat(['powershell -NoProfile -ExecutionPolicy Bypass -File "'+ps1+'" > "__LOG__" 2>&1']);
+  try{ fso.DeleteFile(ps1); }catch(e0){}
+  return {ok:((r.log+"").indexOf(okToken)>=0), staged:true, log:r.log};
+}
+
 /* ---------- fs helpers (VERBATIM) ---------- */
 function fileExists(p){ try{ return new ActiveXObject("Scripting.FileSystemObject").FileExists(p); }catch(e){ return false; } }
 function folderExists(p){ try{ return new ActiveXObject("Scripting.FileSystemObject").FolderExists(p); }catch(e){ return false; } }
@@ -470,6 +482,20 @@ function requireLabel(){
 }
 
 /* ---------- shared toolkit IOC list (family, 2026-07-06) + legacy ~/.hawk_triage_iocs.txt ---------- */
+/* Merge terms into the Setup IOC box: case-insensitive dedup against the current box contents
+   (split on newline/comma/semicolon - the same semantics gatherCtx uses to read the box back).
+   Returns the array of fresh terms actually appended. Shared by loadToolkitIoc / importIocs /
+   uaAddPivotIocs so the merge+dedup semantics can never drift between them again. */
+function iocBoxMerge(add){
+  var cur=$("iocBox").value, curL={}, i;
+  var cp=String(cur).split(/[\r\n,;]+/);
+  for(i=0;i<cp.length;i++){ var c=trimStr(cp[i]).toLowerCase(); if(c) curL[c]=1; }
+  var fresh=[], seen={};
+  for(i=0;i<add.length;i++){ var v=trimStr(String(add[i]==null?"":add[i])); if(!v) continue;
+    var l=lc(v); if(curL[l]||seen[l]) continue; seen[l]=1; fresh.push(v); }
+  if(fresh.length) $("iocBox").value=(trimStr(cur)?(cur.replace(/\s+$/,"")+"\r\n"):"")+fresh.join("\r\n");
+  return fresh;
+}
 function loadToolkitIoc(){
   try{
     var add=[], i, seen={};
@@ -482,12 +508,8 @@ function loadToolkitIoc(){
       for(i=0;i<parts.length;i++){ var s=trimStr(parts[i]); if(s && s.charAt(0)!=="#" && !seen[lc(s)]){ seen[lc(s)]=1; add.push(s); } }
     }
     if(!add.length) return;
-    var cur=$("iocBox").value, curL={}, cp=String(cur).split(/[\r\n,;]+/);
-    for(i=0;i<cp.length;i++){ var c=trimStr(cp[i]).toLowerCase(); if(c) curL[c]=1; }
-    var fresh=[]; for(i=0;i<add.length;i++){ if(!curL[lc(add[i])]) fresh.push(add[i]); }
-    if(!fresh.length) return;
-    $("iocBox").value=(trimStr(cur)?(cur.replace(/\s+$/,"")+"\r\n"):"")+fresh.join("\r\n");
-    appendLog("Toolkit IOC list: merged "+fresh.length+" term(s).");
+    var fresh=iocBoxMerge(add);
+    if(fresh.length) appendLog("Toolkit IOC list: merged "+fresh.length+" term(s).");
   }catch(e){}
 }
 
@@ -546,22 +568,35 @@ function buildRunSummary(){
    BUILD-NOTES; this scanner is O(n) simple ops and parses multi-MB inputs sub-second.
    ========================================================================================= */
 function parseCsvText(text){
-  var rows=[], row=[], field="", i=0, n=text.length, q=false;
+  /* v0.6.3 perf rewrite: same state machine, but scans whole SPANS between delimiters
+     (regex-exec to the next " , \r \n outside quotes; indexOf-to-the-next-" inside quotes)
+     instead of appending one character at a time - the old field+=c per-char loop was the
+     dominant parse cost on multi-MB exports in JScript. Semantics are byte-identical
+     (differential-fuzzed against the old implementation: quoted commas, CRLF/LF inside
+     quotes, "" escapes, mid-field quotes, unterminated quotes, missing final newline). */
+  var rows=[], row=[], field="", i=0, n=text.length;
   if(n && text.charCodeAt(0)===0xFEFF){ i=1; }
+  var D=/[",\r\n]/g;
   while(i<n){
+    D.lastIndex=i;
+    var m=D.exec(text);
+    var j=m?m.index:n;
+    if(j>i){ field+=text.substring(i,j); i=j; if(i>=n) break; }
     var c=text.charAt(i);
-    if(q){
-      if(c==='"'){
-        if(text.charAt(i+1)==='"'){ field+='"'; i+=2; continue; }
-        q=false; i++; continue;
+    if(c==='"'){
+      i++;
+      for(;;){
+        var q=text.indexOf('"',i);
+        if(q<0){ field+=text.substring(i); i=n; break; }   // unterminated quote: rest is the field
+        field+=text.substring(i,q);
+        if(text.charAt(q+1)==='"'){ field+='"'; i=q+2; }   // "" escape
+        else { i=q+1; break; }                             // closing quote
       }
-      field+=c; i++; continue;
+      continue;
     }
-    if(c==='"'){ q=true; i++; continue; }
     if(c===','){ row.push(field); field=""; i++; continue; }
     if(c==='\r'){ i++; continue; }
-    if(c==='\n'){ row.push(field); rows.push(row); row=[]; field=""; i++; continue; }
-    field+=c; i++;
+    /* '\n' */ row.push(field); rows.push(row); row=[]; field=""; i++;
   }
   // flush last field/row (file may not end in newline)
   if(field!=="" || row.length){ row.push(field); rows.push(row); }
@@ -643,7 +678,11 @@ function rowDate(row){
   return null;
 }
 function inWindow(row, ctx){
-  var d=rowDate(row); if(d==null) return false;
+  /* ctx.rowD is the per-row date precomputed by the runAllChecks loop (flag functions call
+     inWindow up to 3x per row - one parse instead of three). Falls back to parsing when a
+     caller (or harness) passes a bare ctx. */
+  var d=(ctx && ctx.rowD!==undefined)?ctx.rowD:rowDate(row);
+  if(d==null) return false;
   if(ctx.date_from!=null && d<ctx.date_from) return false;
   if(ctx.date_to!=null && d>ctx.date_to) return false;
   return true;
@@ -860,10 +899,16 @@ function lookupUserIds(hawkRoot, upn){
   }catch(e){}
   return extras;
 }
-function rowMentionsUser(row, upn, extras){
+function userNeedles(upn, extras){
   var needles={};
   if(upn){ needles[lc(upn)]=1; needles[lc(upn.split("@")[0])]=1; }
   for(var k in extras){ if(extras.hasOwnProperty(k)) needles[k]=1; }
+  return needles;
+}
+function rowMentionsUser(row, upn, extras, needles){
+  /* needles: optional prebuilt userNeedles() set - runAllChecks builds it ONCE instead of
+     per tenant row (the old per-row rebuild was pure waste on large tenant logs). */
+  if(!needles) needles=userNeedles(upn, extras);
   var any=false; for(var nk in needles){ if(needles.hasOwnProperty(nk)){ any=true; break; } }
   if(!any) return true;
   for(var col in row){ if(!row.hasOwnProperty(col)) continue; var v=row[col]; if(!v) continue; var s=lc(v);
@@ -899,6 +944,7 @@ function extractIocsFromCsv(path){
 
 /* ======================= RUN ALL CHECKS ================= */
 var CHK={};              // per-check state, keyed by check.key
+var CHK_VIEWROWS=[];     // current filtered/sorted check-grid view (row-click detail source)
 var CURTAB="summary";
 var CASE_FROM="", CASE_TO="";
 var SUMMARY_META=null;   // {label, user, filter, domain, winStr, iocList, rows[]}
@@ -906,12 +952,16 @@ var SUMMARY_META=null;   // {label, user, filter, domain, winStr, iocList, rows[
 function gatherCtx(){
   var iocs=[]; var parts=String($("iocBox").value).split(/[\r\n,;]+/);
   for(var i=0;i<parts.length;i++){ var s=trimStr(parts[i]).toLowerCase(); if(s) iocs.push(s); }
-  var df=parseDate($("winFrom").value); var dt=parseDate($("winTo").value);
-  // a to-date given as YYYY-MM-DD (midnight) extends to end-of-day, matching the tenant tool
-  if(dt!=null && /^\d{4}-\d{2}-\d{2}$/.test(trimStr($("winTo").value))) dt=dt+(23*3600+59*60+59)*1000+999;
-  return { tenant_domain:trimStr($("tenantDomain").value), iocs:iocs, date_from:df, date_to:dt };
+  // uaWinFromTo owns the window parse + the end-of-day extension for a YYYY-MM-DD to-date
+  // (matching the tenant tool) - previously this logic was hand-copied in 4 places.
+  var ft=uaWinFromTo();
+  return { tenant_domain:trimStr($("tenantDomain").value), iocs:iocs, date_from:ft.from, date_to:ft.to };
 }
 function truncCell(v){ var s=String(v==null?"":v); if(s.length>220) s=s.substring(0,217)+"..."; return s.replace(/[\r\n]+/g," "); }
+/* hover-tooltip value: capped at 600 chars. The old grids put the FULL raw value in every cell's
+   title attribute - for AuditData JSON blobs that doubled multi-KB payloads into the DOM string
+   2000 rows at a time. Row-click detail still shows the complete value. */
+function titleCell(v){ var s=String(v==null?"":v); return s.length>600?(s.substring(0,597)+"..."):s; }
 
 function runAllChecks(doExport){
   if(BUSY) return;
@@ -929,6 +979,7 @@ function runAllChecks(doExport){
   var user=trimStr($("userScope").value); if(!user) user=null;
   var applyUserFilter = !!user && $("scopeFilter").checked;
   var extras = applyUserFilter ? lookupUserIds(hawkRoot, user) : {};
+  var needles = applyUserFilter ? userNeedles(user, extras) : null;
 
   CHK={};
   for(var ci=0;ci<CHECKS.length;ci++){
@@ -944,11 +995,12 @@ function runAllChecks(doExport){
       if(cf.keep){ var kept=[]; for(var ki=0;ki<rows.length;ki++){ try{ if(cf.keep(rows[ki])) kept.push(rows[ki]); }catch(ek){} } rows=kept; }
       for(var cci=0;cci<ds.fieldnames.length;cci++){ var fn=ds.fieldnames[cci]; if(fn && !seenCol[fn]){ seenCol[fn]=1; allCols.push(fn); } }
       for(var r=0;r<rows.length;r++){ var row=rows[r];
-        if(applyUserFilter && cf.scope==="tenant" && !rowMentionsUser(row, user, extras)){ st.filteredByUser++; continue; }
+        if(applyUserFilter && cf.scope==="tenant" && !rowMentionsUser(row, user, extras, needles)){ st.filteredByUser++; continue; }
         var key=dedupeKey(row); if(seenKey[key]) continue; seenKey[key]=1;
         if(!("_source_file" in row)) row["_source_file"]=baseName(path);
+        ctx.rowD=rowDate(row);   // parse the row date ONCE; inWindow (called up to 3x per row) reuses it
         var res=check.flag(row, ctx); var flag=res[0], reason=res[1];
-        st.items.push({row:row, flag:flag, reason:reason, d:rowDate(row)});
+        st.items.push({row:row, flag:flag, reason:reason, d:ctx.rowD});
       }
     }
     if(!seenCol["_source_file"]) allCols.push("_source_file");
@@ -989,7 +1041,7 @@ function runAllChecks(doExport){
   var summ=buildRunSummary(); if(summ && uaTop.length) summ.topIocs=uaTop;
   patchRunInfoSummary(summ);
 
-  setStatus("Done: "+summ.entries+" rows reviewed, "+summ.flagged+" flagged across "+CHECKS.length+" checks."+(doExport?" Exports + indicators written.":"")+(noWindow?" - NOTE: no incident window set; window heuristics flag broadly":""),"ok");
+  setStatus((summ?("Done: "+summ.entries+" rows reviewed, "+summ.flagged+" flagged across "+CHECKS.length+" checks."):"Done.")+(doExport?" Exports + indicators written.":"")+(noWindow?" - NOTE: no incident window set; window heuristics flag broadly":""),"ok");
 }
 
 /* ---------- tab bar ---------- */
@@ -1103,9 +1155,9 @@ function renderCheck(key){
     for(var cc=0;cc<st.cols.length;cc++){
       var col=st.cols[cc], v;
       if(col==="_flag"){ v=flagChip(it.flag); html+='<td class="first">'+v+'</td>'; continue; }
-      if(col==="_reason"){ html+='<td title="'+esc(it.reason)+'">'+esc(it.reason)+'</td>'; continue; }
-      v=truncCell(getA(it.row,col));
-      html+='<td class="mono" title="'+esc(String(getA(it.row,col)))+'">'+esc(v)+'</td>';
+      if(col==="_reason"){ html+='<td title="'+esc(titleCell(it.reason))+'">'+esc(it.reason)+'</td>'; continue; }
+      var raw=getA(it.row,col); v=truncCell(raw);
+      html+='<td class="mono" title="'+esc(titleCell(raw))+'">'+esc(v)+'</td>';
     }
     html+="</tr>";
   }
@@ -1115,19 +1167,28 @@ function renderCheck(key){
   wireHeaders(st);
   setupColResize();
   applyFreeze();
-  window.__viewItems=items;
+  CHK_VIEWROWS=items;
 }
 function cellVal(it,k,cols){ var col=cols[k]; if(col==="_flag") return it.flag; if(col==="_reason") return it.reason; return getA(it.row,col); }
 function isNumStr(s){ s=trimStr(String(s)); return s!=="" && /^-?\d+(\.\d+)?$/.test(s); }
-function wireHeaders(st){
-  var ths=$("tbl").getElementsByTagName("th");
+/* ONE header-sort wire-up for all three grids (check / UA / sweep) - getSort returns the live
+   {k,dir} state, setSort persists a toggled/changed one, rerender redraws. Both callbacks run at
+   CLICK time, so per-tab state (UA_SORT[UA_TAB]) resolves against the tab that is showing. */
+function wireSortHeaders(tbl, getSort, setSort, rerender){
+  var ths=tbl.getElementsByTagName("th");
   for(var i=0;i<ths.length;i++){ ths[i].onclick=function(e){
     e=e||window.event; var t=e.target||e.srcElement;
     if(t && /\bcgrip\b/.test(t.className+"")) return;
-    var k=parseInt(this.getAttribute("data-k"),10);
-    if(st.sortKey===k) st.sortDir*=-1; else { st.sortKey=k; st.sortDir=1; }
-    renderCheck(CURTAB);
+    var k=parseInt(this.getAttribute("data-k"),10), s=getSort();
+    if(s.k===k) s.dir*=-1; else { s.k=k; s.dir=1; }
+    setSort(s); rerender();
   }; }
+}
+function wireHeaders(st){
+  wireSortHeaders($("tbl"),
+    function(){ return {k:st.sortKey, dir:st.sortDir}; },
+    function(s){ st.sortKey=s.k; st.sortDir=s.dir; },
+    function(){ renderCheck(CURTAB); });
 }
 function applyFreeze(){
   var sc=gscroll(); if(!sc) return;
@@ -1211,7 +1272,7 @@ function exportMarkdown(silent, uaData){
   /* ---- A6: Phase-2 session / indicator appendix ---- */
   var uaEvents=null, uaIocs=null, sessArr=null;
   if(uaData && uaData.events){ uaEvents=uaData.events; uaIocs=uaData.iocs||uaExtractIocs(uaData.events); sessArr=uaData.sessions||uaSessions(uaData.events); }
-  else if(UA_LOADED && UA && UA.events){ uaEvents=UA.events; uaIocs=uaExtractIocs(UA.events); sessArr=uaSessions(UA.events); }
+  else if(UA_LOADED && UA && UA.events){ uaEvents=UA.events; uaIocs=uaMemo("iocs",uaExtractIocs); sessArr=uaMemo("sessions",uaSessions); }
   if(uaEvents){
     L.push("## Session analysis (AiTM candidates)");
     L.push("");
@@ -1406,12 +1467,9 @@ function loadPresetPath(path){
 function importIocs(path){
   var add; if(/\.csv$/i.test(path)) add=extractIocsFromCsv(path); else { try{ add=extractIocsFromText(readUtf8(path)); }catch(e){ setStatus("Could not read "+path+": "+e.message,"err"); return; } }
   if(!add || !add.length){ setStatus("No IOCs found in "+baseName(path),"muted"); return; }
-  var cur=$("iocBox").value, curL={}, cp=String(cur).split(/[\r\n,;]+/);
-  for(var i=0;i<cp.length;i++){ var c=trimStr(cp[i]).toLowerCase(); if(c) curL[c]=1; }
-  var fresh=[]; for(var j=0;j<add.length;j++){ if(!curL[lc(add[j])]) fresh.push(add[j]); }
+  add.sort();
+  var fresh=iocBoxMerge(add);
   if(!fresh.length){ setStatus("No new IOCs in "+baseName(path),"muted"); return; }
-  fresh.sort();
-  $("iocBox").value=(trimStr(cur)?(cur.replace(/\s+$/,"")+"\r\n"):"")+fresh.join("\r\n");
   setStatus("Added "+fresh.length+" IOC(s) from "+baseName(path),"ok");
 }
 
@@ -1455,6 +1513,20 @@ var GEO_KEY="";              // ip-api.com Pro API key (optional; HTTPS pro endp
 function geoDelay(){ return GEO_KEY?300:1600; }        // Pro key lifts the free-tier ~45/min cap
 function geoRate(){ return GEO_KEY?"~3 per second (Pro key)":"~1 per 1.6 s"; }
 var UA_VIEWROWS=[], UA_CURCOLS=[], UA_LOADMSG="";
+/* uaSessions / uaExtractIocs / uaExtractAttachments are pure functions of the event set, but the
+   render paths recomputed them on every sub-tab switch. Memo keyed on UA.events array IDENTITY -
+   load / Apply window / Reset window all assign a new (or different) array, so invalidation is
+   automatic. The underlying functions stay pure (the node harnesses call them directly). */
+var UA_MEMO={ev:null, sessions:null, iocs:null, atts:null};
+function uaMemo(kind, fn){
+  if(!UA || UA_MEMO.ev!==UA.events){ UA_MEMO={ev:(UA?UA.events:null), sessions:null, iocs:null, atts:null}; }
+  if(!UA_MEMO[kind]) UA_MEMO[kind]=fn(UA.events);
+  return UA_MEMO[kind];
+}
+/* tagger rebuild signature: uaRenderActive used to rebuild the tagger (2 full event passes) on
+   EVERY render including filter keystrokes; now only when the event set or the Setup IOC box
+   changed since the last build. Allowed-IP saves call uaRebuildTagger explicitly. */
+var UA_TAGSIG_EV=null, UA_TAGSIG_BOX=null;
 
 var UA_CAT=[
  [/^IOC_Filter_Manifest/i,"ignore"],[/_Investigate.*\.(csv|json|txt)$/i,"ignore"],[/^Hawk.*\.log$/i,"ignore"],
@@ -1526,8 +1598,11 @@ function parseTs(s){
   m=s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/); if(m) return Date.UTC(+m[3],+m[1]-1,+m[2],0,0,0);
   return null;
 }
-function uaFirstPresent(row, keys){
-  var low={}; for(var k in row){ if(row.hasOwnProperty(k)) low[lc(k)]=k; }
+function uaLowMap(row){ var low={}; for(var k in row){ if(row.hasOwnProperty(k)) low[lc(k)]=k; } return low; }
+function uaFirstPresent(row, keys, low){
+  /* low: optional prebuilt uaLowMap(row). uaRowToEvent calls this 10x per row - rebuilding the
+     lowercase key map on every call was the dominant per-row cost of the UA parse. */
+  if(!low) low=uaLowMap(row);
   for(var i=0;i<keys.length;i++){ var a=low[lc(keys[i])]; if(a==null) continue; var v=row[a]; if(v==null) continue;
     var s=trimStr(String(v)); if(s && lc(s)!=="null" && lc(s)!=="none") return s; }
   return "";
@@ -1573,24 +1648,26 @@ function uaParseUAString(s){
   return out;
 }
 function uaRowToEvent(row, category, source, defaultUser){
-  var ts=uaFirstPresent(row,UA_ALIAS.timestamp), user=uaFirstPresent(row,UA_ALIAS.user)||defaultUser,
-      operation=uaFirstPresent(row,UA_ALIAS.operation), ip=uaFirstPresent(row,UA_ALIAS.ip),
-      corr=uaFirstPresent(row,UA_ALIAS.correlation_id), owa=uaFirstPresent(row,UA_ALIAS.owa_session_id),
-      ua=uaFirstPresent(row,UA_ALIAS.user_agent), app=uaFirstPresent(row,UA_ALIAS.client_app),
-      status=uaFirstPresent(row,UA_ALIAS.status), obj=uaFirstPresent(row,UA_ALIAS.object);
+  var lowR=uaLowMap(row);   // built once; every alias lookup below reuses it
+  var ts=uaFirstPresent(row,UA_ALIAS.timestamp,lowR), user=uaFirstPresent(row,UA_ALIAS.user,lowR)||defaultUser,
+      operation=uaFirstPresent(row,UA_ALIAS.operation,lowR), ip=uaFirstPresent(row,UA_ALIAS.ip,lowR),
+      corr=uaFirstPresent(row,UA_ALIAS.correlation_id,lowR), owa=uaFirstPresent(row,UA_ALIAS.owa_session_id,lowR),
+      ua=uaFirstPresent(row,UA_ALIAS.user_agent,lowR), app=uaFirstPresent(row,UA_ALIAS.client_app,lowR),
+      status=uaFirstPresent(row,UA_ALIAS.status,lowR), obj=uaFirstPresent(row,UA_ALIAS.object,lowR);
   var audit=row["AuditData"]||row["auditData"], inner=null;
   if(audit && typeof audit==="string"){ try{ inner=JSON.parse(audit); }catch(e){ inner=null; } }
   var innerDict=(inner && typeof inner==="object" && !(inner instanceof Array));
   if(innerDict){
-    if(!ts) ts=uaFirstPresent(inner,UA_ALIAS.timestamp); if(!user) user=uaFirstPresent(inner,UA_ALIAS.user);
-    if(!operation) operation=uaFirstPresent(inner,UA_ALIAS.operation); if(!ip) ip=uaFirstPresent(inner,UA_ALIAS.ip);
-    if(!corr) corr=uaFirstPresent(inner,UA_ALIAS.correlation_id); if(!owa) owa=uaFirstPresent(inner,UA_ALIAS.owa_session_id);
-    if(!ua) ua=uaFirstPresent(inner,UA_ALIAS.user_agent); if(!app) app=uaFirstPresent(inner,UA_ALIAS.client_app);
-    if(!status) status=uaFirstPresent(inner,UA_ALIAS.status); if(!obj) obj=uaFirstPresent(inner,UA_ALIAS.object);
+    var lowI=uaLowMap(inner);
+    if(!ts) ts=uaFirstPresent(inner,UA_ALIAS.timestamp,lowI); if(!user) user=uaFirstPresent(inner,UA_ALIAS.user,lowI);
+    if(!operation) operation=uaFirstPresent(inner,UA_ALIAS.operation,lowI); if(!ip) ip=uaFirstPresent(inner,UA_ALIAS.ip,lowI);
+    if(!corr) corr=uaFirstPresent(inner,UA_ALIAS.correlation_id,lowI); if(!owa) owa=uaFirstPresent(inner,UA_ALIAS.owa_session_id,lowI);
+    if(!ua) ua=uaFirstPresent(inner,UA_ALIAS.user_agent,lowI); if(!app) app=uaFirstPresent(inner,UA_ALIAS.client_app,lowI);
+    if(!status) status=uaFirstPresent(inner,UA_ALIAS.status,lowI); if(!obj) obj=uaFirstPresent(inner,UA_ALIAS.object,lowI);
   }
   var devBlob=null;
   if(innerDict) devBlob=inner.DeviceProperties||inner.DeviceDetail;
-  if(!devBlob) devBlob=uaFirstPresent(row,["DeviceProperties","DeviceDetail"]);
+  if(!devBlob) devBlob=uaFirstPresent(row,["DeviceProperties","DeviceDetail"],lowR);
   if(!devBlob && ua && (ua.charAt(0)==="["||ua.charAt(0)==="{")) devBlob=ua;
   var device=devBlob?uaParseDevice(devBlob):{session_id:"",os:"",browser:"",is_compliant:"",display_name:"",device_id:""};
   if(!owa) owa=device.session_id;
@@ -1656,16 +1733,22 @@ function uaParseFile(df){
   }catch(ee){ err=baseName(df.path)+": "+ee.message; }
   return {events:events, err:err};
 }
+/* restrict-user event filter for tenant-wide files (no user folder): keep events with no user,
+   the exact UPN, or a local-part prefix match. Shared by uaParseDataset (/auto) and uaLoadStep
+   (interactive chunked load) - previously copy-pasted in both. */
+function uaFilterUserEvents(evs, restrictLc, prefix){
+  var kept=[];
+  for(var e=0;e<evs.length;e++){ var eu=lc(evs[e].user||"");
+    if(!eu) kept.push(evs[e]); else if(eu===restrictLc) kept.push(evs[e]); else if(prefix && eu.indexOf(prefix)>=0) kept.push(evs[e]); }
+  return kept;
+}
 function uaParseDataset(root, restrictUser){
   var disc=uaDiscover(root), files=disc.files, users=disc.users, events=[], errors=[];
   var restrictLc=restrictUser?lc(restrictUser):"", prefix=restrictLc?restrictLc.split("@")[0]:"";
   for(var i=0;i<files.length;i++){ var df=files[i];
     if(restrictUser && df.user && df.user!==restrictUser) continue;
     var r=uaParseFile(df); if(r.err) errors.push(r.err); var evs=r.events;
-    if(restrictUser && !df.user){ var kept=[];
-      for(var e=0;e<evs.length;e++){ var eu=lc(evs[e].user||"");
-        if(!eu) kept.push(evs[e]); else if(eu===restrictLc) kept.push(evs[e]); else if(prefix && eu.indexOf(prefix)>=0) kept.push(evs[e]); }
-      evs=kept; }
+    if(restrictUser && !df.user) evs=uaFilterUserEvents(evs, restrictLc, prefix);
     for(var k=0;k<evs.length;k++) events.push(evs[k]);
   }
   events.sort(function(a,b){ var x=(a.ts==null?8.64e15:a.ts), y=(b.ts==null?8.64e15:b.ts); return x-y; });
@@ -1800,7 +1883,8 @@ function uaComputeSpray(events){
     if(p.failMin!=null && p.succMax!=null && p.succMax>p.failMin){
       UA_SPRAY[p.ip]=(UA_SPRAY[p.ip]||0)+1; UA_SPRAY_PAIRS.push({ip:p.ip,user:p.user}); } }
 }
-function uaRebuildTagger(){ var iocs=gatherCtx().iocs; UA_REPLAYS=uaDetectReplays(UA.events); uaComputeSpray(UA.events); UA_TAGGER=uaMakeTagger(iocs, UA_ALLOWED, UA_REPLAYS); }
+function uaRebuildTagger(){ var iocs=gatherCtx().iocs; UA_REPLAYS=uaDetectReplays(UA.events); uaComputeSpray(UA.events); UA_TAGGER=uaMakeTagger(iocs, UA_ALLOWED, UA_REPLAYS);
+  UA_TAGSIG_EV=UA.events; UA_TAGSIG_BOX=$("iocBox").value; }
 
 /* ---------- geo (ip-api.com via ServerXMLHTTP; sidecar cache + legacy merge) ---------- */
 function geoCachePath(){ var d=htaFolder(); return d?(d+"\\Hawk-Triage-Tool.geocache.json"):""; }
@@ -2011,7 +2095,7 @@ function uaExportIocsStix(path, iocs){
 function uaExportIocs(fmt){
   if(!UA_LOADED){ setStatus("Load user activity first","err"); return; }
   var dir=trimStr($("outDir").value); if(!dir){ setStatus("Set an output directory","err"); return; } ensureDir(dir);
-  var iocs=uaExtractIocs(UA.events), path;
+  var iocs=uaMemo("iocs",uaExtractIocs), path;
   if(fmt==="csv"){ path=dir+"\\indicators_"+nowStamp()+".csv"; uaExportIocsCsv(path,iocs); }
   else if(fmt==="jsonl"){ path=dir+"\\indicators_"+nowStamp()+".jsonl"; uaExportIocsJsonl(path,iocs); }
   else { path=dir+"\\indicators_"+nowStamp()+".stix.json"; uaExportIocsStix(path,iocs); }
@@ -2030,19 +2114,15 @@ function uaExportTab(){
    merge pattern as loadToolkitIoc), then re-tag so they flag across every sub-tab. */
 function uaAddPivotIocs(){
   if(!UA_LOADED){ setStatus("Load user activity first","err"); return; }
-  var iocs=uaExtractIocs(UA.events), ips=[];
+  var iocs=uaMemo("iocs",uaExtractIocs), ips=[];
   for(var i=0;i<iocs.length;i++){ if(iocs[i].type!=="IP" || !iocs[i].value) continue;
     // some sources log comma-joined proxy chains in one IP field ("a, b,c:port") - split them the
     // same way gatherCtx splits the IOC box, else the compound line re-appends on every click
     var toks=String(iocs[i].value).split(/[,;]+/);
     for(var tk=0;tk<toks.length;tk++){ var tv=trimStr(toks[tk]); if(tv) ips.push(tv); } }
   if(!ips.length){ setStatus("No pivot IPs to add.","muted"); return; }
-  var cur=$("iocBox").value, curL={}, cp=String(cur).split(/[\r\n,;]+/);
-  for(var c=0;c<cp.length;c++){ var s=trimStr(cp[c]).toLowerCase(); if(s) curL[s]=1; }
-  var fresh=[], seen={};
-  for(var j=0;j<ips.length;j++){ var lv=lc(ips[j]); if(curL[lv]||seen[lv]) continue; seen[lv]=1; fresh.push(ips[j]); }
+  var fresh=iocBoxMerge(ips);   // shared merge = shared idempotency (the v0.5.0 QA bug lived here)
   if(!fresh.length){ setStatus("All "+ips.length+" pivot IP(s) already in the IOC list.","muted"); return; }
-  $("iocBox").value=(trimStr(cur)?(cur.replace(/\s+$/,"")+"\r\n"):"")+fresh.join("\r\n");
   uaRebuildTagger(); uaRenderActive();
   setStatus("Added "+fresh.length+" pivot IP(s) to the IOC list ("+ips.length+" pivot IP(s) total).","ok");
 }
@@ -2064,9 +2144,8 @@ function uaAutoExport(hawkRoot){
     var dir=trimStr($("outDir").value); if(!dir) return null; ensureDir(dir);
     var user=trimStr($("userScope").value)||null;
     var ds=uaParseDataset(hawkRoot, user);
-    var from=parseTs($("winFrom").value), to=parseTs($("winTo").value);
-    if(to!=null && /^\d{4}-\d{2}-\d{2}$/.test(trimStr($("winTo").value))) to=to+(23*3600+59*60+59)*1000+999;
-    var events=uaFilterRange(ds.events, from, to), iocs=uaExtractIocs(events);
+    var ft=uaWinFromTo();
+    var events=uaFilterRange(ds.events, ft.from, ft.to), iocs=uaExtractIocs(events);
     uaExportIocsCsv(dir+"\\indicators.csv", iocs);
     uaExportIocsStix(dir+"\\indicators.stix.json", iocs);
     var top=[]; for(var i=0;i<iocs.length && top.length<5;i++){ if(iocs[i].cross_user==="YES") top.push(iocs[i].type+" "+iocs[i].value+" ("+iocs[i].users_count+" users)"); }
@@ -2085,11 +2164,11 @@ function uaEventCells(e, timeline){
 function uaGridEvents(cat){ var items=[]; for(var i=0;i<UA.events.length;i++){ var e=UA.events[i]; if(e.category!==cat) continue;
   items.push({cells:uaEventCells(e,false), tag:UA_TAGGER(e), ev:e}); } return {cols:UA_COLS_EVENT, items:items}; }
 function uaGridTimeline(){ var items=[]; for(var i=0;i<UA.events.length;i++){ var e=UA.events[i]; items.push({cells:uaEventCells(e,true), tag:UA_TAGGER(e), ev:e}); } return {cols:UA_COLS_TIMELINE, items:items}; }
-function uaGridSessions(){ var sess=uaSessions(UA.events), items=[];
+function uaGridSessions(){ var sess=uaMemo("sessions",uaSessions), items=[];
   for(var i=0;i<sess.length;i++){ var r=sess[i];
     items.push({cells:[r.owa_session,(r.aitm?"AITM":(r.replay?"replay":"")),r.events,r.ip_n,r.os_n,r.br_n,r.user_n,r.first,r.last,r.ips,r.oss,r.browsers,r.users,r.ops], tag:(r.replay?"session_replay":""), ev:null}); }
   return {cols:UA_COLS_SESS, items:items}; }
-function uaGridIndicators(){ var iocs=uaExtractIocs(UA.events), items=[], iocList=gatherCtx().iocs;
+function uaGridIndicators(){ var iocs=uaMemo("iocs",uaExtractIocs), items=[], iocList=gatherCtx().iocs;
   for(var i=0;i<iocs.length;i++){ var r=iocs[i], country="",city="",asn="",enriched=false;
     if(r.type==="IP" && UA_GEO[r.value]){ var g=UA_GEO[r.value]; country=g.country||""; city=g.city||""; asn=g["as"]||g.isp||g.org||""; enriched=!!country; }
     var vlc=lc(r.value), tag="";
@@ -2103,7 +2182,7 @@ function uaGridTravel(){ var items=[];
     items.push({cells:[r.user, msToStr(r.fromTs), r.fromIp, r.fromGeo, msToStr(r.toTs), r.toIp, r.toGeo,
       travDt(r.dt), r.km, r.kmh, r.notes], tag:"travel", ev:null}); } }
   return {cols:UA_COLS_TRAVEL, items:items}; }
-function uaGridAttachments(){ var atts=uaExtractAttachments(UA.events), items=[];
+function uaGridAttachments(){ var atts=uaMemo("atts",uaExtractAttachments), items=[];
   for(var i=0;i<atts.length;i++){ var a=atts[i], t=(a.ts!=null)?msToStr(a.ts):a.timestamp;
     items.push({cells:[t,a.operation,a.ip,a.owa_session,a.user,a.subject,a.attachment,a.size,a.imid,a.item_id,a.source], tag:(a.ev?UA_TAGGER(a.ev):""), ev:a.ev}); }
   return {cols:UA_COLS_ATT, items:items}; }
@@ -2124,7 +2203,7 @@ function uaRenderGrid(cols, items){
   html+="</tr></thead><tbody>";
   for(var r=0;r<shown;r++){ var it2=view[r], rc=uaRowClass(it2.tag);
     html+='<tr data-i="'+r+'"'+(rc?(' class="'+rc+'"'):'')+(it2.ev?' style="cursor:pointer"':'')+'>';
-    for(var cc=0;cc<cols.length;cc++){ var cell=it2.cells[cc]; html+='<td class="'+(cc===0?"first mono":"mono")+'" title="'+esc(String(cell))+'">'+esc(truncCell(cell))+'</td>'; }
+    for(var cc=0;cc<cols.length;cc++){ var cell=it2.cells[cc]; html+='<td class="'+(cc===0?"first mono":"mono")+'" title="'+esc(titleCell(cell))+'">'+esc(truncCell(cell))+'</td>'; }
     html+="</tr>"; }
   html+="</tbody>"; gtbl().innerHTML=html;
   UA_VIEWROWS=view;
@@ -2132,11 +2211,10 @@ function uaRenderGrid(cols, items){
   uaWireHeaders(cols); setupColResize(); applyFreeze();
 }
 function uaWireHeaders(cols){
-  var ths=gtbl().getElementsByTagName("th");
-  for(var i=0;i<ths.length;i++){ ths[i].onclick=function(e){ e=e||window.event; var t=e.target||e.srcElement;
-    if(t && /\bcgrip\b/.test(t.className+"")) return;
-    var k=parseInt(this.getAttribute("data-k"),10), s=UA_SORT[UA_TAB]||{k:-1,dir:1};
-    if(s.k===k) s.dir*=-1; else { s.k=k; s.dir=1; } UA_SORT[UA_TAB]=s; uaRenderActive(); }; }
+  wireSortHeaders(gtbl(),
+    function(){ return UA_SORT[UA_TAB]||{k:-1,dir:1}; },
+    function(s){ UA_SORT[UA_TAB]=s; },
+    uaRenderActive);
 }
 function uaRenderDetail(ev){
   var h='<div class="mono" style="margin-bottom:4px"><b>'+esc(ev.operation||"(event)")+'</b> &middot; '+esc(ev.user||"")+' &middot; '+esc(ev.ip||"")+'</div><div class="dl">';
@@ -2158,10 +2236,10 @@ function uaRenderOverview(){
   var perFile={}; for(var f=0;f<ds.events.length;f++){ var sf=ds.events[f].source_file; perFile[sf]=(perFile[sf]||0)+1; }
   var pf=[]; for(var k in perFile){ if(perFile.hasOwnProperty(k)) pf.push([k,perFile[k]]); } pf.sort(function(a,b){return b[1]-a[1];});
   for(var p=0;p<pf.length;p++) s+="  "+pad(pf[p][0],60)+" "+pf[p][1]+"\n";
-  var atts=uaExtractAttachments(ds.events);
+  var atts=uaMemo("atts",uaExtractAttachments);
   if(atts.length){ var uniq={}, totalB=0; for(var a=0;a<atts.length;a++){ if(atts[a].attachment) uniq[atts[a].attachment]=1; var sz=parseInt(atts[a].size,10); if(isFinite(sz)) totalB+=sz; }
     s+="\nAttachments touched: "+atts.length+" record(s), "+cntOf(uniq)+" unique filename(s), ~"+(totalB/1024/1024).toFixed(1)+" MB total\n"; }
-  var sess=uaSessions(ds.events), aitmN=0, replayN=0;
+  var sess=uaMemo("sessions",uaSessions), aitmN=0, replayN=0;
   for(var si=0;si<sess.length;si++){ if(sess[si].aitm) aitmN++; else if(sess[si].replay) replayN++; }
   s+="\nSession-replay candidates: "+aitmN+" AiTM (OS+browser mismatch) + "+replayN+" weaker (multi-IP only), of "+sess.length+" OWA session(s)\n";
   var sprayIps=keysOf(UA_SPRAY);
@@ -2179,7 +2257,7 @@ function uaRenderOverview(){
 }
 function uaBuildSubtabs(){
   var counts={auth:0,mailbox:0,rules:0,admin:0}; for(var i=0;i<UA.events.length;i++){ var c=UA.events[i].category; if(counts[c]!=null) counts[c]++; }
-  var sessAll=uaSessions(UA.events), aitmN=0; for(var sx=0;sx<sessAll.length;sx++){ if(sessAll[sx].aitm) aitmN++; }
+  var sessAll=uaMemo("sessions",uaSessions), aitmN=0; for(var sx=0;sx<sessAll.length;sx++){ if(sessAll[sx].aitm) aitmN++; }
   var travN=(TRAVEL&&TRAVEL.flagged.length)?(TRAVEL.flagged.length+"!"):"";
   var defs=[["overview","Overview",""],["auth","Auth",counts.auth],["mailbox","Mailbox",counts.mailbox],["rules","Rules",counts.rules],["admin","Admin",counts.admin],
             ["timeline","Timeline",UA.events.length],["sessions","Sessions",(aitmN?(aitmN+"!"):"")],["travel","Travel",travN],["indicators","Indicators",""],["attachments","Attachments",""],["watch","Watchlists",""]];
@@ -2206,7 +2284,9 @@ function uaRenderActive(){
   uaHighlightSubtabs();
   showEl("uaTravelBar", UA_LOADED && UA_TAB==="travel");
   if(!UA_LOADED){ showEl("uaOverview",false); showEl("uaScroll",false); showEl("uaWatch",false); return; }
-  uaRebuildTagger();
+  // rebuild only when the event set or Setup IOC box changed (covers edits made outside the
+  // Watchlists sub-tab); every other path that mutates tagger inputs calls uaRebuildTagger itself
+  if(UA_TAGSIG_EV!==UA.events || UA_TAGSIG_BOX!==$("iocBox").value) uaRebuildTagger();
   if(UA_TAB==="overview"){ showEl("uaOverview",true); showEl("uaScroll",false); showEl("uaWatch",false); uaRenderOverview(); return; }
   if(UA_TAB==="watch"){ showEl("uaWatch",true); showEl("uaOverview",false); showEl("uaScroll",false); return; }
   showEl("uaScroll",true); showEl("uaOverview",false); showEl("uaWatch",false);
@@ -2266,10 +2346,7 @@ function uaLoadStep(st){
   var END=(st.idx+1 < st.files.length)?(st.idx+1):st.files.length;   // one file per tick
   for(; st.idx<END; st.idx++){ var df=st.files[st.idx];
     var r=uaParseFile(df); if(r.err) st.errors.push(r.err); var evs=r.events;
-    if(st.user && !df.user){ var kept=[];
-      for(var e=0;e<evs.length;e++){ var eu=lc(evs[e].user||"");
-        if(!eu) kept.push(evs[e]); else if(eu===st.restrictLc) kept.push(evs[e]); else if(st.prefix && eu.indexOf(st.prefix)>=0) kept.push(evs[e]); }
-      evs=kept; }
+    if(st.user && !df.user) evs=uaFilterUserEvents(evs, st.restrictLc, st.prefix);
     for(var k=0;k<evs.length;k++) st.events.push(evs[k]);
   }
   if(st.idx<st.files.length){
@@ -2277,8 +2354,7 @@ function uaLoadStep(st){
     window.setTimeout(function(){ uaLoadStep(st); }, 5); return;
   }
   st.events.sort(function(a,b){ var x=(a.ts==null?8.64e15:a.ts), y=(b.ts==null?8.64e15:b.ts); return x-y; });
-  var from=parseTs($("winFrom").value), to=parseTs($("winTo").value);
-  if(to!=null && /^\d{4}-\d{2}-\d{2}$/.test(trimStr($("winTo").value))) to=to+(23*3600+59*60+59)*1000+999;
+  var ft=uaWinFromTo(), from=ft.from, to=ft.to;
   var events=uaFilterRange(st.events, from, to);
   UA={root:st.hawkRoot, files:st.files, users:st.users, errors:st.errors, events:events, allEvents:st.events};
   UA_LOADED=true; UA_LOADING=false; try{ $("uaLoadBtn").disabled=false; }catch(e){}
@@ -2357,6 +2433,9 @@ function swScanFile(f){
       for(var n=0;n<tl.length;n++) trows.push({line_no:String(n+1), line:tl[n]});
       swScanRows(trows, ["line_no","line","IOC_Hit"], fh); }
   }catch(ex){ fh.error=ex.message; }
+  // only files WITH hits are ever exported or detail-viewed - releasing the parsed rows for
+  // clean files means a big sweep holds only its matches in memory, not the whole corpus
+  if(!fh.matched){ fh.rows=[]; fh.fields=[]; }
   return fh;
 }
 var SW_SCANROOT="";
@@ -2426,11 +2505,10 @@ function swCell(fh,k){ if(k===0) return fh.rel; if(k===1) return fh.matched; if(
 function swTopIocs(fh){ var a=[]; for(var ioc in fh.perIoc){ if(fh.perIoc.hasOwnProperty(ioc)) a.push([ioc,fh.perIoc[ioc]]); }
   a.sort(function(x,y){ return y[1]-x[1]; }); var out=[]; for(var i=0;i<a.length&&i<4;i++) out.push(a[i][0]+" ("+a[i][1]+")"); return out.join(", "); }
 function swWireHeaders(cols){
-  var ths=$("swtbl").getElementsByTagName("th");
-  for(var i=0;i<ths.length;i++){ ths[i].onclick=function(e){ e=e||window.event; var t=e.target||e.srcElement;
-    if(t && /\bcgrip\b/.test(t.className+"")) return;
-    var k=parseInt(this.getAttribute("data-k"),10);
-    if(SW_SORT.k===k) SW_SORT.dir*=-1; else { SW_SORT.k=k; SW_SORT.dir=1; } swRender(); }; }
+  wireSortHeaders($("swtbl"),
+    function(){ return SW_SORT; },
+    function(s){ SW_SORT=s; },
+    swRender);
 }
 function swFileDetail(fh){
   var h='<div class="mono" style="margin-bottom:6px"><b>'+esc(fh.rel)+'</b> &middot; '+fh.matched+' / '+fh.total+' rows matched &middot; '+esc(fh.type)+'</div>';
@@ -2455,18 +2533,23 @@ function swExport(mode){
   if(!SW_RESULTS.length){ setStatus("Nothing to export - run a scan first","err"); return; }
   var dir=trimStr($("outDir").value); if(!dir){ setStatus("Set an output directory","err"); return; }
   var outRoot=dir+"\\ioc_sweep_"+nowStamp(); ensureDir(outRoot);
-  var summary=[], written=0;
+  var summary=[], written=0, usedTargets={};
   for(var i=0;i<SW_RESULTS.length;i++){ var fh=SW_RESULTS[i];
     var ext=swExtLc(fh.path); var outPath=outRoot+"\\"+fh.rel; var slash=outPath.lastIndexOf("\\");
     var stem=stemOf(fh.path); var outDirPart=(slash>=0)?outPath.substring(0,slash):outRoot;
     ensureDir(outDirPart);
-    var target=outDirPart+"\\"+stem+"_threat_filtered"+ext;
+    // json always exports as .jsonl, so x.json + x.jsonl in one dir would collide on the same
+    // target - suffix _2, _3... on collision instead of silently overwriting the first export
+    var outExt=(fh.type==="json")?".jsonl":ext;
+    var target=outDirPart+"\\"+stem+"_threat_filtered"+outExt, tn=2;
+    while(usedTargets[lc(target)]){ target=outDirPart+"\\"+stem+"_threat_filtered_"+tn+outExt; tn++; }
+    usedTargets[lc(target)]=1;
     var outRows=[]; for(var r=0;r<fh.rows.length;r++){ if(mode==="flagged" || fh.rows[r]["IOC_Hit"]) outRows.push(fh.rows[r]); }
     try{
       if(fh.type==="csv"){ var lines=[]; var hd=[]; for(var c=0;c<fh.fields.length;c++) hd.push(cq(fh.fields[c])); lines.push(hd.join(","));
         for(var rr=0;rr<outRows.length;rr++){ var cells=[]; for(var cc=0;cc<fh.fields.length;cc++){ var v=outRows[rr][fh.fields[cc]]; cells.push(cq(v==null?"":v)); } lines.push(cells.join(",")); }
         writeUtf8(target, lines.join("\r\n")); }
-      else if(fh.type==="json"){ target=outDirPart+"\\"+stem+"_threat_filtered.jsonl"; var jl=[];
+      else if(fh.type==="json"){ var jl=[];
         for(var j=0;j<outRows.length;j++) jl.push(JSON.stringify(outRows[j])); writeUtf8NoBom(target, jl.join("\n")); }
       else { var tl=[]; for(var t=0;t<outRows.length;t++){ var prefix=(mode==="flagged" && outRows[t]["IOC_Hit"])?("[HIT: "+outRows[t]["IOC_Hit"]+"] "):""; tl.push(prefix+String(outRows[t].line!=null?outRows[t].line:"")); }
         writeUtf8(target, tl.join("\r\n")); }
@@ -2567,18 +2650,16 @@ function doSelfUpdate(){
   if(!target || !/\.hta$/i.test(target)){ setStatus("Can't locate this app's own file to update in place.","err"); return; }
   if(!confirm("Download "+SELF_HTA+" v"+SELF_LATEST+" and replace this file?\n\n"+target+"\n\nAfter it downloads, close and reopen the app to run the new version.")) return;
   setStatus("Downloading v"+SELF_LATEST+"…","muted");
-  var fso=new ActiveXObject("Scripting.FileSystemObject"), tmp=fso.GetSpecialFolder(2)+"";
-  var ps1=tmp+"\\selfupd_"+new Date().getTime()+Math.floor(Math.random()*100000)+".ps1";
   var tq=String(target).replace(/'/g,"''"), uq=String(SELF_ASSET_URL).replace(/'/g,"''");
   var L=["$ErrorActionPreference='Stop'","[Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12",
     "$u='"+uq+"'","$t='"+tq+"'","$tmp=Join-Path $env:TEMP ('selfupd_'+[guid]::NewGuid().ToString('N')+'.hta')",
     "Invoke-WebRequest -Uri $u -OutFile $tmp -Headers @{ 'User-Agent'='"+SELF_HTA+"' }",
     "if((Get-Item $tmp).Length -lt 2000){ throw 'downloaded file too small' }",
     "Copy-Item $tmp $t -Force","Remove-Item $tmp -Force -ErrorAction SilentlyContinue","Write-Output 'SELFUPD_OK'"];
-  try{ var f=fso.CreateTextFile(ps1,true); f.Write(L.join("\r\n")); f.Close(); }catch(ew){ setStatus("Self-update stage failed: "+ew.message,"err"); return; }
-  try{ var r=runBat(['powershell -NoProfile -ExecutionPolicy Bypass -File "'+ps1+'" > "__LOG__" 2>&1']);
-    try{ fso.DeleteFile(ps1); }catch(e0){}
-    if((r.log+"").indexOf("SELFUPD_OK")>=0){ var b=$("selfUpd"); if(b) b.className="btn primary hide";
+  try{
+    var r=psRun(L, "SELFUPD_OK");
+    if(!r.staged){ setStatus("Self-update "+r.log,"err"); return; }
+    if(r.ok){ var b=$("selfUpd"); if(b) b.className="btn primary hide";
       setStatus("Updated to v"+SELF_LATEST+" - CLOSE and reopen the app to run the new version.","ok");
       try{ alert("Update installed (v"+SELF_LATEST+").\n\nClose and reopen "+SELF_HTA+" to run the new version."); }catch(e){}
     } else { appendLog("--- self-update ---\n"+r.log); setStatus("Self-update failed - see log; download manually from GitHub if needed.","err"); }
@@ -2595,9 +2676,35 @@ function closeHelp(){ showEl("helpModal",false); }
 var MANUAL_URL="https://raw.githubusercontent.com/bpmorris22/Hawk-Triage-Tool/main/docs/HawkTriage-Manual.html";
 var MANUAL_FILE="HawkTriage-Manual.html";
 function openManualFile(path){ try{ new ActiveXObject("WScript.Shell").Run('explorer.exe "'+path+'"',1,false); return true; } catch(e){ setStatus("Downloaded the field guide, but could not open it: "+e.message,"err"); return false; } }
-function openInstructions(){ var fso=new ActiveXObject("Scripting.FileSystemObject"); var dest=fso.GetSpecialFolder(2)+"\\"+MANUAL_FILE; setStatus("Downloading the field guide from GitHub...","muted"); var ps1=fso.GetSpecialFolder(2)+"\\man_"+uid()+".ps1"; var dq=String(dest).replace(/'/g,"''"); var L=[]; L.push("$ErrorActionPreference='Stop'"); L.push("[Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12"); L.push("Invoke-WebRequest -UseBasicParsing -Uri '"+MANUAL_URL+"' -OutFile '"+dq+"' -Headers @{ 'User-Agent'='Hawk-Triage-Tool' }"); L.push("if((Get-Item '"+dq+"').Length -lt 2000){ throw 'downloaded file too small' }"); L.push("Write-Output 'MAN_OK'"); try{ var f=fso.CreateTextFile(ps1,true); f.Write(L.join("\r\n")); f.Close(); } catch(ew){ setStatus("Could not stage the field-guide download: "+ew.message,"err"); return; } var r=runBat(['powershell -NoProfile -ExecutionPolicy Bypass -File "'+ps1+'" > "__LOG__" 2>&1']); try{ fso.DeleteFile(ps1); }catch(e0){} if((r.log+"").indexOf("MAN_OK")>=0 && fileExists(dest)){ if(openManualFile(dest)) setStatus("Field guide downloaded and opened in your browser.","ok"); appendLog("Field guide: downloaded latest -> "+dest); } else { appendLog("--- field-guide download ---\n"+r.log); if(fileExists(dest)){ if(openManualFile(dest)) setStatus("Download failed (offline?) - opened the previously downloaded copy.","muted"); } else { setStatus("Field-guide download failed (offline, or the file moved). See log; or open it from the GitHub repo.","err"); } } }
+function openInstructions(){
+  var fso=new ActiveXObject("Scripting.FileSystemObject");
+  var dest=fso.GetSpecialFolder(2)+"\\"+MANUAL_FILE;
+  setStatus("Downloading the field guide from GitHub...","muted");
+  var dq=String(dest).replace(/'/g,"''");
+  var L=["$ErrorActionPreference='Stop'","[Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12",
+    "Invoke-WebRequest -UseBasicParsing -Uri '"+MANUAL_URL+"' -OutFile '"+dq+"' -Headers @{ 'User-Agent'='Hawk-Triage-Tool' }",
+    "if((Get-Item '"+dq+"').Length -lt 2000){ throw 'downloaded file too small' }",
+    "Write-Output 'MAN_OK'"];
+  var r=psRun(L, "MAN_OK");
+  if(!r.staged){ setStatus("Could not stage the field-guide download: "+r.log,"err"); return; }
+  if(r.ok && fileExists(dest)){
+    if(openManualFile(dest)) setStatus("Field guide downloaded and opened in your browser.","ok");
+    appendLog("Field guide: downloaded latest -> "+dest);
+  } else {
+    appendLog("--- field-guide download ---\n"+r.log);
+    if(fileExists(dest)){ if(openManualFile(dest)) setStatus("Download failed (offline?) - opened the previously downloaded copy.","muted"); }
+    else { setStatus("Field-guide download failed (offline, or the file moved). See log; or open it from the GitHub repo.","err"); }
+  }
+}
 
 /* ---------- init / wiring ---------- */
+/* walk a click target up to its TR (or null if we hit the TABLE first) - shared by the three
+   row-click branches in the delegated document.onclick handler */
+function trFromTarget(t){
+  var n=t;
+  while(n && n.tagName!=="TR"){ n=n.parentNode; if(n && n.tagName==="TABLE"){ n=null; break; } }
+  return n;
+}
 function init(){
   try{ window.resizeTo(1360,940); }catch(e){}
   $("appver").innerHTML="&middot; v"+APP_VERSION;
@@ -2682,7 +2789,7 @@ function init(){
   document.onclick=function(e){ e=e||window.event; var t=e.target||e.srcElement;
     if(t && /\bcgrip\b/.test((t.className||"")+"")) return;
     if(CURTAB==="useractivity"){
-      var un=t; while(un && un.tagName!=="TR"){ un=un.parentNode; if(un && un.tagName==="TABLE"){ un=null; break; } }
+      var un=trFromTarget(t);
       if(un && un.getAttribute && un.getAttribute("data-i")!=null && un.getAttribute("data-i")!==""){
         var uix=parseInt(un.getAttribute("data-i"),10), uitems=UA_VIEWROWS||[];
         // A1: clicking a Sessions row pivots the whole event stream to that OWA cookie.
@@ -2700,17 +2807,17 @@ function init(){
       return;
     }
     if(CURTAB==="iocsweep"){
-      var sn=t; while(sn && sn.tagName!=="TR"){ sn=sn.parentNode; if(sn && sn.tagName==="TABLE"){ sn=null; break; } }
+      var sn=trFromTarget(t);
       if(sn && sn.getAttribute && sn.getAttribute("data-i")!=null && sn.getAttribute("data-i")!==""){
         var six=parseInt(sn.getAttribute("data-i"),10); if(six>=0 && six<SW_VIEW.length) swFileDetail(SW_VIEW[six]); }
       return;
     }
     var isCheck=(CURTAB!=="summary" && CURTAB!=="useractivity" && CURTAB!=="iocsweep");
     if(!isCheck) return;
-    var n=t; while(n && n.tagName!=="TR"){ n=n.parentNode; if(n && n.tagName==="TABLE"){ n=null; break; } }
+    var n=trFromTarget(t);
     if(n && n.getAttribute && n.getAttribute("data-i")!=null && n.getAttribute("data-i")!==""){
       var ix=parseInt(n.getAttribute("data-i"),10);
-      var items=window.__viewItems||[];
+      var items=CHK_VIEWROWS||[];
       if(ix>=0 && ix<items.length){ renderDetail(items[ix]);
         var trs=$("tbl").getElementsByTagName("tr");
         for(var z=0;z<trs.length;z++){ var di=trs[z].getAttribute("data-i");
