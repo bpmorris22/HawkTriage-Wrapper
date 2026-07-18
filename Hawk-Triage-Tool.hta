@@ -114,6 +114,7 @@
   .modal code{background:#0d1117;border:1px solid #30363d;border-radius:4px;padding:2px 6px;font-family:Consolas,monospace;font-size:12px}
   .modal .x{float:right;cursor:pointer;color:#8b949e;font-size:22px;line-height:1}.modal .x:hover{color:#e6edf3}
   .modal .gh{font-family:Consolas,monospace;font-size:12px}
+  .maxwarn{display:inline-block;color:#e3b341;font-weight:600;cursor:help;border:1px solid #8a7a2a;background:#2a2410;border-radius:10px;padding:1px 8px;font-size:11px;margin-left:6px;vertical-align:middle}
 </style>
 </head>
 <body>
@@ -211,7 +212,7 @@ Tip: set the tenant domain and incident window first, then click 'Run All Checks
         <span class="muted" id="count" style="margin-left:8px"></span>
       </div>
       <div class="scroll" id="tblScroll"><table id="tbl"></table></div>
-      <div class="muted" style="font-size:11px;margin-top:6px">All timestamps as exported (UTC for ISO columns). Row shading: <span class="fl fl-ioc">IOC</span> IOC hit &middot; <span class="fl fl-susp">suspicious</span> heuristic &middot; <span class="fl fl-inwin">in&nbsp;window</span> inside the incident window only. Click a row for full detail. Max 2000 rows shown; export writes the full set.</div>
+      <div class="muted" style="font-size:11px;margin-top:6px">All timestamps as exported (UTC for ISO columns). Row shading: <span class="fl fl-ioc">IOC</span> IOC hit &middot; <span class="fl fl-susp">suspicious</span> heuristic &middot; <span class="fl fl-inwin">in&nbsp;window</span> inside the incident window only. Click a row for full detail. Max 6,000 rows shown; export writes the full set.</div>
     </div>
 
     <!-- ROW DETAIL -->
@@ -265,7 +266,7 @@ Tip: set the tenant domain and incident window first, then click 'Run All Checks
         <input class="txt" id="uaGeoKey" style="width:50%" placeholder="paste your ip-api.com Pro key">
         <button class="btn" id="uaGeoKeySave">Save key</button>
       </div>
-      <div class="muted" id="uaFoot" style="font-size:11px;margin-top:6px">Row shading: <span class="fl fl-allow">allowed IP</span> &middot; <span class="fl fl-replay">replay</span> (AitM - same OWA session across &gt;1 IP/OS/browser) &middot; <span class="fl fl-ioc">IOC</span> &middot; <span class="fl fl-spray">spray</span> (failed&rarr;success landing IP) &middot; <span class="fl fl-script">scripted</span> (BAV2ROPC, python, axios, POP/IMAP&hellip;) &middot; <span class="fl fl-travel">TRAVEL</span> (impossible-travel pair, Travel sub-tab) &middot; <span class="fl fl-susp">sensitive</span> op &middot; <span class="fl fl-cross">cross-user</span> (Indicators). Max 2000 rows shown.</div>
+      <div class="muted" id="uaFoot" style="font-size:11px;margin-top:6px">Row shading: <span class="fl fl-allow">allowed IP</span> &middot; <span class="fl fl-replay">replay</span> (AitM - same OWA session across &gt;1 IP/OS/browser) &middot; <span class="fl fl-ioc">IOC</span> &middot; <span class="fl fl-spray">spray</span> (failed&rarr;success landing IP) &middot; <span class="fl fl-script">scripted</span> (BAV2ROPC, python, axios, POP/IMAP&hellip;) &middot; <span class="fl fl-travel">TRAVEL</span> (impossible-travel pair, Travel sub-tab) &middot; <span class="fl fl-susp">sensitive</span> op &middot; <span class="fl fl-cross">cross-user</span> (Indicators). Max 6,000 rows shown.</div>
     </div>
 
     <!-- IOC SWEEP pane (Phase 3) -->
@@ -303,10 +304,18 @@ Tip: set the tenant domain and incident window first, then click 'Run All Checks
 <script language="JScript">
 "use strict";
 
-var APP_VERSION = "0.6.3";
+var APP_VERSION = "0.6.4";
 var APP_NAME = "HawkTriage";
 var QUERY = "";
-var MAXROWS = 2000;
+var MAXROWS = 6000;
+/* Row-limit disclosure (family-wide wave): a capped table that merely says "(showing N)" reads
+   as complete to anyone who does not know the cap exists. One consistent amber chip wherever
+   the render cap bites, with the remedy in the tooltip. The cap keeps mshta responsive; the
+   DATA is intact - exports always write the FULL filtered set. */
+function maxRowsWarn(shown, total, extra){
+  if(!(total>shown)) return "";
+  return ' <span class="maxwarn" title="'+esc("Drawing the first "+nf(shown)+" of "+nf(total)+" matching rows - the render cap keeps the app responsive; it does NOT mean the rest were discarded. Narrow the view (search box, filters, case date window) to bring what you need inside the cap, or use Export tab CSV / Export flagged CSVs: exports always write the FULL filtered set."+(extra?(" "+extra):""))+'">&#9888; Warning: Maximum Rows Exceeded</span>';
+}
 var qTimer = null;
 var BUSY = false;
 /* active-grid indirection: the col-resize/freeze machinery drives either the check grid (#tbl)
@@ -960,7 +969,7 @@ function gatherCtx(){
 function truncCell(v){ var s=String(v==null?"":v); if(s.length>220) s=s.substring(0,217)+"..."; return s.replace(/[\r\n]+/g," "); }
 /* hover-tooltip value: capped at 600 chars. The old grids put the FULL raw value in every cell's
    title attribute - for AuditData JSON blobs that doubled multi-KB payloads into the DOM string
-   2000 rows at a time. Row-click detail still shows the complete value. */
+   a full render batch (MAXROWS) at a time. Row-click detail still shows the complete value. */
 function titleCell(v){ var s=String(v==null?"":v); return s.length>600?(s.substring(0,597)+"..."):s; }
 
 function runAllChecks(doExport){
@@ -1163,7 +1172,7 @@ function renderCheck(key){
   }
   html+="</tbody>";
   $("tbl").innerHTML=html;
-  $("count").innerHTML=nf(items.length)+" rows"+(shown<items.length?(" (showing "+nf(shown)+")"):"");
+  $("count").innerHTML=nf(items.length)+" rows"+(shown<items.length?(" (showing "+nf(shown)+")"):"")+maxRowsWarn(shown,items.length);
   wireHeaders(st);
   setupColResize();
   applyFreeze();
@@ -1336,13 +1345,13 @@ function exportMarkdown(silent, uaData){
 }
 function copyFlagged(){
   var st=CHK[CURTAB]; if(!st){ setStatus("Open a check tab first","err"); return; }
-  var flagged=[]; for(var i=0;i<st.items.length && flagged.length<500;i++){ if(st.items[i].flag) flagged.push(st.items[i]); }
+  var flagged=[], flagTotal=0; for(var i=0;i<st.items.length;i++){ if(st.items[i].flag){ flagTotal++; if(flagged.length<500) flagged.push(st.items[i]); } }
   if(!flagged.length){ setStatus("No flagged rows in this check","muted"); return; }
   var out=[st.cols.join("\t")];
   for(var r=0;r<flagged.length;r++){ var it=flagged[r], cells=[];
     for(var c=0;c<st.cols.length;c++){ var col=st.cols[c]; cells.push(col==="_flag"?it.flag:(col==="_reason"?it.reason:getA(it.row,col))); }
     out.push(cells.join("\t")); }
-  try{ window.clipboardData.setData("Text", out.join("\r\n")); setStatus("Copied "+flagged.length+" flagged row(s) (TSV)","ok"); }
+  try{ window.clipboardData.setData("Text", out.join("\r\n")); setStatus("Copied "+flagged.length+" flagged row(s) (TSV)"+(flagTotal>500?(" - first 500 of "+nf(flagTotal)+" (clipboard cap); Export flagged CSVs writes the full set"):""),"ok"); }
   catch(e){ setStatus("Copy failed: "+e.message,"err"); }
 }
 
@@ -2135,7 +2144,7 @@ function uaCopyTab(){
   for(var r=0;r<lim;r++){ var cells=rows[r].cells, line=[];
     for(var c2=0;c2<cols.length;c2++){ var v=(cells[c2]==null?"":String(cells[c2])); line.push(v.replace(/[\t\r\n]+/g," ")); }
     out.push(line.join("\t")); }
-  try{ window.clipboardData.setData("Text", out.join("\r\n")); setStatus("Copied "+lim+" row(s) of "+UA_TAB+" (TSV)","ok"); }
+  try{ window.clipboardData.setData("Text", out.join("\r\n")); setStatus("Copied "+lim+" row(s) of "+UA_TAB+" (TSV)"+(rows.length>lim?(" - first 500 of "+nf(rows.length)+" (clipboard cap); Export tab CSV writes the full set"):""),"ok"); }
   catch(e){ setStatus("Copy failed: "+e.message,"err"); }
 }
 /* auto-export for /auto: writes indicators.csv + indicators.stix.json; returns {files,top} */
@@ -2207,7 +2216,7 @@ function uaRenderGrid(cols, items){
     html+="</tr>"; }
   html+="</tbody>"; gtbl().innerHTML=html;
   UA_VIEWROWS=view;
-  $("uaStatus").innerHTML=esc(UA_LOADMSG+"  |  "+view.length+" rows"+(shown<view.length?(" (showing "+shown+")"):"")+" in "+UA_TAB);
+  $("uaStatus").innerHTML=esc(UA_LOADMSG+"  |  "+view.length+" rows"+(shown<view.length?(" (showing "+shown+")"):"")+" in "+UA_TAB)+maxRowsWarn(shown,view.length);
   uaWireHeaders(cols); setupColResize(); applyFreeze();
 }
 function uaWireHeaders(cols){

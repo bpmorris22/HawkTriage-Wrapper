@@ -68,7 +68,7 @@ mshta "Hawk-Triage-Tool.hta" "<hawkFolder>" ["<outDir>"] [/auto] [/from:yyyy-MM-
 - **Suspicious is a triage hint, not a finding.** An external forwarder may be a real migration; a password change may be the IR reset; a session/travel/indicator row is a candidate. Confirm every flagged row out-of-band before it enters a report. The evidence is the raw Hawk CSV row, not the tool's tint.
 - M365 audit logs record **Microsoft backend/proxy IPs** as actors, and **cloud SWG / VPN** egress hops cities constantly. Travel suppresses both by default (toggle to include), and you should expect Microsoft IPs in Indicators without chasing them.
 - Hawk's PowerShell exporter stores `Tenant\EntraIDAuditLogs.csv` `InitiatedBy`/`TargetResources` as serialized .NET type names, so per-user filtering can't match them. Re-pull from the Graph audit API if you need per-user Entra audit fidelity.
-- Excel (`.xlsx`) is intentionally not scanned (Hawk output is CSV/JSON). Grids render the first 2,000 rows; exports always use the full set.
+- Excel (`.xlsx`) is intentionally not scanned (Hawk output is CSV/JSON). Grids render the first 6,000 rows and show an amber "Warning: Maximum Rows Exceeded" chip when a view is capped; exports always use the full set.
 - Requires Windows (mshta / IE-JScript host).
 
 MIT © 2026 Ben Morris
